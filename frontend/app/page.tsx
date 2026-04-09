@@ -26,7 +26,7 @@ interface Dag {
   steps: DagStep[];
 }
 
-type StepStatus = "idle" | "running" | "done" | "error" | "pending";
+type StepStatus = "idle" | "running" | "done" | "error" | "pending" | "healing" | "healed";
 
 interface HitlRequest {
   execution_id: string;
@@ -61,9 +61,11 @@ const LEVEL_PREFIX: Record<LogLevel, string> = {
 function DagFlowchart({
   dag,
   statuses,
+  healedStepIds,
 }: {
   dag: Dag | null;
   statuses: Record<string, StepStatus>;
+  healedStepIds: Set<string>;
 }) {
   if (!dag) {
     return (
@@ -103,23 +105,36 @@ function DagFlowchart({
   const SVG_W = CARD_W + PAD * 2;
 
   function statusColor(s: StepStatus) {
-    if (s === "done") return "var(--green)";
+    if (s === "done")    return "var(--green)";
     if (s === "running") return "var(--amber)";
-    if (s === "error") return "var(--red)";
+    if (s === "error")   return "var(--red)";
+    if (s === "healing") return "var(--orange)";
+    if (s === "healed")  return "var(--purple)";
     return "var(--border-lit)";
   }
 
   function statusFill(s: StepStatus) {
-    if (s === "done") return "rgba(0,255,163,0.07)";
+    if (s === "done")    return "rgba(0,255,163,0.07)";
     if (s === "running") return "rgba(255,163,64,0.07)";
-    if (s === "error") return "rgba(255,69,88,0.07)";
+    if (s === "error")   return "rgba(255,69,88,0.10)";
+    if (s === "healing") return "rgba(255,122,48,0.10)";
+    if (s === "healed")  return "rgba(176,107,255,0.10)";
     return "var(--bg-elevated)";
   }
 
+  function statusAnimation(s: StepStatus) {
+    if (s === "running") return "pulse-amber 1.4s ease-in-out infinite";
+    if (s === "healing") return "pulse-orange 1.2s ease-in-out infinite";
+    if (s === "healed")  return "pulse-purple 2s ease-in-out infinite";
+    return undefined;
+  }
+
   function StatusBadge({ s }: { s: StepStatus }) {
-    if (s === "idle") return <span style={{ color: "var(--text-dim)", fontSize: 10 }}>PENDING</span>;
+    if (s === "idle")    return <span style={{ color: "var(--text-dim)", fontSize: 10 }}>PENDING</span>;
     if (s === "running") return <span style={{ color: "var(--amber)", fontSize: 10, animation: "blink 0.8s step-end infinite" }}>● RUNNING</span>;
-    if (s === "done") return <span style={{ color: "var(--green)", fontSize: 10 }}>✓ DONE</span>;
+    if (s === "done")    return <span style={{ color: "var(--green)", fontSize: 10 }}>✓ DONE</span>;
+    if (s === "healing") return <span style={{ color: "var(--orange)", fontSize: 10, animation: "blink 0.8s step-end infinite" }}>⚕ HEALING…</span>;
+    if (s === "healed")  return <span style={{ color: "var(--purple)", fontSize: 10 }}>✦ HEALED</span>;
     return <span style={{ color: "var(--red)", fontSize: 10 }}>✗ ERROR</span>;
   }
 
@@ -157,7 +172,7 @@ function DagFlowchart({
                   background: statusFill(s),
                   padding: "12px 16px",
                   transition: "all 0.3s ease",
-                  animation: s === "running" ? "pulse-amber 1.4s ease-in-out infinite" : undefined,
+                  animation: statusAnimation(s),
                   position: "relative",
                   overflow: "hidden",
                 }}
@@ -176,7 +191,7 @@ function DagFlowchart({
                     letterSpacing: "0.1em",
                   }}
                 >
-                  STEP {idx + 1}
+                  {healedStepIds.has(step.id) ? "HEALED" : `STEP ${idx + 1}`}
                 </div>
 
                 <div
@@ -557,6 +572,8 @@ export default function Home() {
   const [isDone, setIsDone] = useState(false);
   const [hitlRequest, setHitlRequest] = useState<HitlRequest | null>(null);
   const [isDeciding, setIsDeciding] = useState(false);
+  const [healedStepIds, setHealedStepIds] = useState<Set<string>>(new Set());
+  const [isHealing, setIsHealing] = useState(false);
   const logsEndRef = useRef<HTMLDivElement>(null);
   const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -585,6 +602,8 @@ export default function Home() {
     setDag(null);
     setStepStatuses({});
     setIsDone(false);
+    setHealedStepIds(new Set());
+    setIsHealing(false);
 
     const apiUrl =
       process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
@@ -648,6 +667,36 @@ export default function Home() {
                   setIsDeciding(false);
                   setStepStatuses((p) => ({ ...p, [evt.step_id]: "error" }));
                   break;
+                // ── Self-healing events ────────────────────────────────────
+                case "healing_start":
+                  setIsHealing(true);
+                  addLog("ERROR", `⚕ Self-healing triggered for ${evt.step_id} (${evt.tool}): ${evt.error}`);
+                  // Failed card goes orange/healing state
+                  setStepStatuses((p) => ({ ...p, [evt.step_id]: "healing" }));
+                  break;
+                case "healing_complete": {
+                  setIsHealing(false);
+                  addLog("SUCCESS", `✦ Healed — ${(evt.healed_steps ?? []).length} new step(s) injected`);
+                  // Keep failed step card showing as error (it failed, healing replaced it)
+                  setStepStatuses((p) => ({ ...p, [evt.step_id]: "error" }));
+                  // Append healed steps to the DAG so they appear in the flowchart
+                  const healedSteps: DagStep[] = evt.healed_steps ?? [];
+                  setDag((prev) => {
+                    if (!prev) return prev;
+                    // Avoid duplicates if event fires twice
+                    const existingIds = new Set(prev.steps.map((s) => s.id));
+                    const newSteps = healedSteps.filter((s) => !existingIds.has(s.id));
+                    return { ...prev, steps: [...prev.steps, ...newSteps] };
+                  });
+                  // Track IDs of healed steps for badge rendering
+                  setHealedStepIds((prev) => {
+                    const next = new Set(prev);
+                    healedSteps.forEach((s) => next.add(s.id));
+                    return next;
+                  });
+                  break;
+                }
+                // ── End healing events ─────────────────────────────────────
                 case "error":
                   addLog("ERROR", evt.message ?? "Unknown error");
                   setHitlRequest(null);
@@ -679,6 +728,7 @@ export default function Home() {
       setIsRunning(false);
       setHitlRequest(null);
       setIsDeciding(false);
+      setIsHealing(false);
     }
   }
 
@@ -699,8 +749,8 @@ export default function Home() {
   }
 
   // Derive panel dot status
-  const dagDotClass = hitlRequest ? "amber" : isRunning && dag ? "amber" : dag ? "green" : "";
-  const logDotClass = hitlRequest ? "amber" : isRunning ? "amber" : isDone ? "green" : "";
+  const dagDotClass = isHealing ? "purple" : hitlRequest ? "amber" : isRunning && dag ? "amber" : dag ? "green" : "";
+  const logDotClass = isHealing ? "purple" : hitlRequest ? "amber" : isRunning ? "amber" : isDone ? "green" : "";
 
   return (
     <div
@@ -955,7 +1005,7 @@ export default function Home() {
               </span>
             )}
           </div>
-          <DagFlowchart dag={dag} statuses={stepStatuses} />
+          <DagFlowchart dag={dag} statuses={stepStatuses} healedStepIds={healedStepIds} />
         </div>
 
         {/* ── Right: Terminal ──────────────────────────────────────────────── */}
