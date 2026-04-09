@@ -92,6 +92,8 @@ POST /execute { command, Authorization: Bearer <JWT> }
 ## Quick Start
 
 ### Prerequisites
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) installed and running
+- A [Gemini API key](https://aistudio.google.com/app/apikey) — free tier works
 
 - Docker + Docker Compose
 - A Google Gemini API key
@@ -288,13 +290,9 @@ SHEETS_MCP_URL=http://localhost:8084/sse \
 GEMINI_API_KEY=your-key \
 JWT_SECRET=your-secret \
 python main.py
-```
 
-### Frontend
-
-```bash
-cd frontend
-npm install
+# Tab 4 — Frontend
+cd frontend && npm install
 NEXT_PUBLIC_API_URL=http://localhost:8000 npm run dev
 ```
 

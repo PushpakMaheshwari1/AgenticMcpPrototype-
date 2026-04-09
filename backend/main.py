@@ -161,6 +161,7 @@ HITL_GATES: dict[str, dict] = {}
 
 # ── FastAPI app ───────────────────────────────────────────────────────────────
 app = FastAPI(title="Bug Router Orchestrator", version="0.4.0")
+app = FastAPI(title="Bug Router Orchestrator", version="0.4.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -394,6 +395,7 @@ async def write_audit(
 # ── Routes ────────────────────────────────────────────────────────────────────
 @app.get("/health")
 async def health():
+    return {"status": "ok", "service": "bug-router-backend", "version": "0.4.0"}
     return {"status": "ok", "service": "bug-router-backend", "version": "0.4.0"}
 
 
@@ -831,22 +833,31 @@ Rules:
                   message=f"  ⚠ WRITE tools requiring approval: {write_steps}")
     await asyncio.sleep(0.3)
 
-    # ── Phase 3: Execute DAG ──────────────────────────────────────────────────
+    # ── Phase 3: Execute DAG (self-healing while-queue loop) ─────────────────
     yield sse("log", level="INFO", message="Phase 3 › Executing DAG…")
 
-    outputs: dict[str, str] = {}
-    total = len(dag["steps"])
+    outputs: dict[str, str]     = {}
+    completed_steps: list[dict] = []   # {step_id, tool, output_key, result}
+    failed_attempts: list[dict] = []   # {step_id, tool, params, error}
+    MAX_RETRIES_PER_STEP = 2
 
-    for i, step in enumerate(dag["steps"], start=1):
+    # Build an ordered queue of steps
+    queue: list[dict] = list(dag["steps"])
+    total = len(queue)
+    step_index = 0   # running counter for display
+
+    while queue:
+        step = queue.pop(0)
+        step_index += 1
         step_id    = step["id"]
         tool_name  = step["tool"]
         raw_params = step.get("params", {})
-        out_key    = step.get("output_key", f"out_{i}")
+        out_key    = step.get("output_key", f"out_{step_index}")
         risk       = RISK_REGISTRY.get(tool_name, "UNKNOWN")
 
         yield sse("step_start", step_id=step_id, tool=tool_name, risk=risk)
         yield sse("log", level="INFO",
-                  message=f"▶ [{i}/{total}] {step_id} — {step.get('description', tool_name)} [{risk}]")
+                  message=f"▶ [{step_index}/{total}] {step_id} — {step.get('description', tool_name)} [{risk}]")
 
         # Resolve template references like {ticket_data}
         resolved: dict = {}
@@ -889,7 +900,7 @@ Rules:
                       message=f"  ⚠ HITL Gate activated for WRITE tool: {tool_name}")
 
             # Save execution snapshot so the run can be audited/resumed
-            await save_snapshot(exec_id, command, dag, outputs, i)
+            await save_snapshot(exec_id, command, dag, outputs, step_index)
 
             # Build a structured review payload for the human
             prior_context = {
@@ -898,7 +909,7 @@ Rules:
             }
             review_payload = {
                 "what":  step.get("description", tool_name),
-                "why":   f"This is step {i} of {total}: {dag['plan']}",
+                "why":   f"This is step {step_index} of {total}: {dag['plan']}",
                 "tool":  tool_name,
                 "params": resolved,
                 "context_from_prior_steps": prior_context,
@@ -962,8 +973,28 @@ Rules:
                 return
         # ── End HITL Gate ─────────────────────────────────────────────────────
 
+        MAX_RETRIES  = 3
+        RETRY_DELAY  = 25   # seconds
+        result_text  = None
+        last_exc: Exception | None = None
+
+        for attempt in range(1, MAX_RETRIES + 1):
+            try:
+                result_text = await invoke_tool(server_url, tool_name, resolved)
+                break   # success — exit retry loop
+            except Exception as exc:
+                last_exc = exc
+                yield sse("log", level="ERROR",
+                          message=f"  ✗ {step_id} failed (attempt {attempt}/{MAX_RETRIES}): {exc}")
+                if attempt < MAX_RETRIES:
+                    yield sse("log", level="INFO",
+                              message=f"  ⏳ Retrying in {RETRY_DELAY}s…")
+                    await asyncio.sleep(RETRY_DELAY)
+
         try:
-            result_text = await invoke_tool(server_url, tool_name, resolved)
+            if result_text is None:
+                raise last_exc  # type: ignore[misc]
+
             outputs[out_key] = result_text
 
             display = result_text[:300] + ("…" if len(result_text) > 300 else "")
@@ -974,10 +1005,150 @@ Rules:
                       result=result_text)
             yield sse("log", level="SUCCESS", message=f"  ✓ {step_id} complete")
 
+            # Track completion for healing context
+            completed_steps.append({
+                "step_id": step_id,
+                "tool":    tool_name,
+                "output_key": out_key,
+                "result_preview": result_text[:200],
+            })
+
         except Exception as exc:
-            yield sse("log", level="ERROR", message=f"  ✗ {step_id} failed: {exc}")
-            yield sse("error", message=str(exc))
-            return
+            error_msg = str(exc)
+            yield sse("log", level="ERROR", message=f"  ✗ {step_id} failed: {error_msg}")
+
+            # Check retry cap
+            prior_attempts = sum(1 for a in failed_attempts if a["step_id"] == step_id)
+            if prior_attempts >= MAX_RETRIES_PER_STEP:
+                yield sse("log", level="ERROR",
+                          message=f"  ✗ Max retries ({MAX_RETRIES_PER_STEP}) reached for {step_id}. Aborting.")
+                yield sse("error", message=f"Step {step_id} failed after {MAX_RETRIES_PER_STEP} healing attempts.")
+                return
+
+            # Record this failure
+            failed_attempts.append({
+                "step_id": step_id,
+                "tool":    tool_name,
+                "params":  resolved,
+                "error":   error_msg,
+            })
+
+            # ── Self-Healing: ask Gemini for a replacement sub-DAG ────────────
+            yield sse("healing_start", step_id=step_id, tool=tool_name, error=error_msg)
+            yield sse("log", level="INFO",
+                      message=f"  ⚕ Initiating self-healing for {step_id}…")
+
+            failed_attempts_desc = "\n".join(
+                f"  - Attempt {i+1}: tool={a['tool']}, params={json.dumps(a['params'])[:150]}, error={a['error']}"
+                for i, a in enumerate(failed_attempts)
+            )
+            completed_desc = "\n".join(
+                f"  - {c['step_id']} ({c['tool']}): {c['result_preview']}"
+                for c in completed_steps
+            ) or "  (none yet)"
+            remaining_desc = "\n".join(
+                f"  - {s['id']} ({s['tool']}): {s.get('description', '')}"
+                for s in queue
+            ) or "  (none remaining)"
+
+            # Was the failed step a WRITE?
+            failed_risk = RISK_REGISTRY.get(tool_name, "UNKNOWN")
+            idempotency_note = (
+                "IMPORTANT: The failed step was a WRITE operation. "
+                "Prefix your healed plan with a READ step to verify the current state before writing again."
+                if failed_risk == "WRITE"
+                else ""
+            )
+
+            tool_docs = "\n".join(
+                f"  • {t['name']}: {t['description']}"
+                for t in all_tools
+            )
+
+            heal_prompt = f"""\
+You are an orchestration self-healing engine.
+A step in the DAG failed. Your job is to produce a replacement sub-DAG that achieves
+the same goals as the failed step onward, without repeating the exact same failing approach.
+
+Original user command: "{command}"
+
+Available tools:
+{tool_docs}
+
+Completed steps (DO NOT redo these):
+{completed_desc}
+
+Failed attempts (DO NOT retry these exact params):
+{failed_attempts_desc}
+
+Steps still needed after the failure:
+{remaining_desc}
+
+{idempotency_note}
+
+Produce a NEW sub-DAG (JSON) to replace the failed step and any remaining steps.
+Use the SAME JSON shape as before. Number the new steps starting from step_{step_index}.
+Do NOT redo already-completed steps. Output ONLY valid JSON — no markdown, no prose.
+
+{{
+  "plan": "<one-sentence description of the healed workflow>",
+  "steps": [
+    {{
+      "id": "step_{step_index}",
+      "tool": "<exact tool name>",
+      "description": "<human-readable label>",
+      "params": {{ "<param_name>": "<param_value>" }},
+      "depends_on": [],
+      "output_key": "<snake_case variable>"
+    }}
+  ]
+}}
+
+Rules:
+- Use EXACTLY the tool names from the available tools list.
+- Do NOT use the same (tool, params) combination that already failed.
+- Keep steps to minimum needed (max 4).
+- For sheets_append_row, values must be a JSON array of strings.
+- Do not add fields beyond: id, tool, description, params, depends_on, output_key.
+"""
+
+            try:
+                genai.configure(api_key=GEMINI_API_KEY)
+                heal_model = genai.GenerativeModel(
+                    model_name="gemini-2.5-flash",
+                    system_instruction=(
+                        "You are an orchestration self-healing engine. "
+                        "Output ONLY valid JSON — no markdown, no prose, no code fences."
+                    ),
+                )
+                heal_response = heal_model.generate_content(heal_prompt)
+                heal_raw = heal_response.text.strip()
+                if heal_raw.startswith("```"):
+                    parts = heal_raw.split("```")
+                    heal_raw = parts[1].lstrip("json").strip() if len(parts) > 1 else heal_raw
+
+                heal_dag = json.loads(heal_raw)
+                healed_steps = heal_dag.get("steps", [])
+
+                # Mark all healed steps so the frontend can badge them
+                for hs in healed_steps:
+                    hs["healed"] = True
+
+                yield sse("healing_complete",
+                          step_id=step_id,
+                          healed_steps=healed_steps)
+                yield sse("log", level="SUCCESS",
+                          message=f"  ✓ Healed sub-DAG: {len(healed_steps)} step(s) injected")
+
+                # Inject healed steps at the front of the queue
+                queue = healed_steps + queue
+                total = step_index + len(queue)   # recalculate total
+
+            except (json.JSONDecodeError, Exception) as heal_exc:
+                yield sse("log", level="ERROR",
+                          message=f"  ✗ Self-healing failed: {heal_exc}")
+                yield sse("error", message=f"Self-healing failed for {step_id}: {heal_exc}")
+                return
 
         await asyncio.sleep(0.25)
 

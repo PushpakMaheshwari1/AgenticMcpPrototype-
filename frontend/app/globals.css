@@ -21,6 +21,13 @@
   --blue:        #54a0ff;
   --blue-glow:   rgba(84, 160, 255, 0.15);
 
+  --purple:      #b06bff;
+  --purple-dim:  #8a4fd4;
+  --purple-glow: rgba(176, 107, 255, 0.15);
+
+  --orange:      #ff7a30;
+  --orange-glow: rgba(255, 122, 48, 0.15);
+
   --text:        #b8d4e8;
   --text-dim:    #4a7090;
   --text-bright: #deeef8;
@@ -95,6 +102,16 @@ body::before {
   to { transform: rotate(360deg); }
 }
 
+@keyframes pulse-orange {
+  0%, 100% { box-shadow: 0 0 0 0 var(--orange-glow); opacity: 0.75; }
+  50%       { box-shadow: 0 0 16px 5px var(--orange-glow); opacity: 1; }
+}
+
+@keyframes pulse-purple {
+  0%, 100% { box-shadow: 0 0 0 0 var(--purple-glow); opacity: 0.75; }
+  50%       { box-shadow: 0 0 12px 4px var(--purple-glow); opacity: 1; }
+}
+
 @keyframes draw-line {
   from { stroke-dashoffset: 60; }
   to   { stroke-dashoffset: 0; }
@@ -133,3 +150,4 @@ body::before {
 .panel-header .dot.green  { background: var(--green); }
 .panel-header .dot.amber  { background: var(--amber); animation: pulse-amber 1.4s ease-in-out infinite; }
 .panel-header .dot.red    { background: var(--red); }
+.panel-header .dot.purple { background: var(--purple); animation: pulse-purple 1.4s ease-in-out infinite; }
