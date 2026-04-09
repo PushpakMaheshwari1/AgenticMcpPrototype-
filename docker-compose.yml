@@ -79,6 +79,7 @@ services:
       - GITHUB_MCP_URL=http://github-mock:8083/sse
       - SHEETS_MCP_URL=http://sheets-mock:8084/sse
       - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - JWT_SECRET=${JWT_SECRET}
       - HITL_DB_PATH=/data/hitl.db
     volumes:
       - hitl_data:/data
