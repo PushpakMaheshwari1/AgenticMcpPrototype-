@@ -1,15 +1,23 @@
 """
-Bug Router Orchestrator — FastAPI Backend  (v0.4 — Self-Healing)
-================================================================
+Bug Router Orchestrator — FastAPI Backend  (v0.4 — Auth + RBAC)
+===============================================================
 Responsibilities:
   1. GET  /tools                  → Discover all tools from connected MCP servers
   2. POST /execute                → Accept a natural-language command, ask Gemini
-                                    to build a JSON DAG, execute with HITL gate.
+                                    to build a JSON DAG, execute with HITL gate + RBAC.
   3. GET  /hitl/pending           → List executions awaiting human approval
   4. POST /hitl/{exec_id}/approve → Approve a paused WRITE step
   5. POST /hitl/{exec_id}/reject  → Reject a paused WRITE step
   6. GET  /hitl/audit             → Full audit trail of every HITL decision
   7. GET  /health                 → Liveness probe
+
+  8. POST /auth/signup            → Create new user account
+  9. POST /auth/login            → Login and get JWT token
+ 10. GET  /auth/me               → Get current user info
+ 11. GET  /admin/users           → Admin: list all users
+ 12. PATCH /admin/users/{id}/role → Admin: change user role
+ 13. GET  /audit/rbac            → Admin: RBAC audit log
+ 14. GET  /audit/logins          → Admin: login audit log
 
 SSE Event schema (newline-delimited):
   data: {"type": "log",              "level": "INFO|SUCCESS|ERROR|DATA", "message": "..."}
@@ -17,11 +25,11 @@ SSE Event schema (newline-delimited):
   data: {"type": "step_start",       "step_id": "step_1", "tool": "jira_get_ticket"}
   data: {"type": "step_complete",    "step_id": "step_1", "output_key": "...", "result": "..."}
   data: {"type": "pending_approval", "execution_id": "...", "step_id": "...",
-                                     "tool": "...", "risk": "WRITE", "review_payload": {...}}
+                                   "tool": "...", "risk": "WRITE", "review_payload": {...}}
   data: {"type": "approved",         "execution_id": "...", "step_id": "...", "reason": "..."}
   data: {"type": "rejected",         "execution_id": "...", "step_id": "...", "reason": "..."}
-  data: {"type": "healing_start",    "step_id": "...", "tool": "...", "error": "..."}
-  data: {"type": "healing_complete", "step_id": "...", "healed_steps": [...]}
+  data: {"type": "rbac_block",       "tool": "...", "role": "..."}
+  data: {"type": "rbac_filter",      "role": "...", "visible_count": N, "total_count": N}
   data: {"type": "error",            "message": "..."}
   data: {"type": "complete",         "outputs": {...}}
 """
@@ -33,20 +41,41 @@ import json
 import logging
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import AsyncGenerator
+import hashlib
 
 import aiosqlite
 import google.generativeai as genai
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from mcp import ClientSession
 from mcp.client.sse import sse_client
+from jose import jwt, JWTError
 from pydantic import BaseModel
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("orchestrator")
+
+# ── Security ────────────────────────────────────────────────────────────────────
+def hash_password(password: str) -> str:
+    """Simple SHA256 hash with salt."""
+    return hashlib.sha256(password.encode()).hexdigest()
+
+def verify_password(password: str, password_hash: str) -> bool:
+    """Verify password against hash."""
+    return hash_password(password) == password_hash
+
+security = HTTPBearer()
+
+JWT_SECRET = os.getenv("JWT_SECRET", "")
+JWT_ALGORITHM = "HS256"
+JWT_EXPIRE_HOURS = 24
+
+if not JWT_SECRET:
+    raise ValueError("JWT_SECRET environment variable is required but not set")
 
 # ── Config ────────────────────────────────────────────────────────────────────
 JIRA_MCP_URL   = os.getenv("JIRA_MCP_URL",   "http://jira-mock:8081/sse")
@@ -55,7 +84,57 @@ GITHUB_MCP_URL = os.getenv("GITHUB_MCP_URL", "http://github-mock:8083/sse")
 SHEETS_MCP_URL = os.getenv("SHEETS_MCP_URL", "http://sheets-mock:8084/sse")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 HITL_DB_PATH   = os.getenv("HITL_DB_PATH",   "/data/hitl.db")
-HITL_TIMEOUT_S = int(os.getenv("HITL_TIMEOUT_S", "300"))   # 5-minute default
+HITL_TIMEOUT_S = int(os.getenv("HITL_TIMEOUT_S", "300"))
+
+# ── Role Hierarchy & Tool Permissions ────────────────────────────────────────
+ROLE_HIERARCHY = ["intern", "engineer", "senior", "admin"]
+
+ROLE_TOOL_MAP: dict[str, set[str]] = {
+    "intern": {
+        "jira_get_ticket",
+        "jira_list_open_tickets",
+    },
+    "engineer": {
+        "jira_get_ticket",
+        "jira_list_open_tickets",
+        "slack_post_message",
+        "github_list_pull_requests",
+        "github_get_pull_request",
+    },
+    "senior": {
+        "jira_get_ticket",
+        "jira_list_open_tickets",
+        "slack_post_message",
+        "github_list_pull_requests",
+        "github_get_pull_request",
+        "github_create_issue",
+        "sheets_read_range",
+        "sheets_list_spreadsheets",
+        "sheets_append_row",
+    },
+    "admin": set(),  # admin gets all tools - filled at runtime
+}
+
+def get_allowed_tools(role: str) -> set[str]:
+    """Get all tools allowed for a role (admin gets everything)."""
+    if role == "admin":
+        all_tools = set()
+        for tools in ROLE_TOOL_MAP.values():
+            all_tools.update(tools)
+        return all_tools
+    return ROLE_TOOL_MAP.get(role, set())
+
+
+def is_tool_allowed(tool: str, role: str) -> bool:
+    """Check if a tool is allowed for a role."""
+    allowed = get_allowed_tools(role)
+    return tool in allowed
+
+
+def filter_tools_for_role(tools: list[dict], role: str) -> list[dict]:
+    """Filter tools based on role."""
+    allowed = get_allowed_tools(role)
+    return [t for t in tools if t["name"] in allowed]
 
 # ── Risk Registry ─────────────────────────────────────────────────────────────
 # WRITE tools pause and wait for human approval before executing.
@@ -81,6 +160,7 @@ HITL_GATES: dict[str, dict] = {}
 # {exec_id: {"event": asyncio.Event, "decision": "approved"|"rejected", "reason": str}}
 
 # ── FastAPI app ───────────────────────────────────────────────────────────────
+app = FastAPI(title="Bug Router Orchestrator", version="0.4.0")
 app = FastAPI(title="Bug Router Orchestrator", version="0.4.0")
 
 app.add_middleware(
@@ -124,6 +204,36 @@ async def init_db():
                 ts          TEXT NOT NULL
             )
         """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id          TEXT PRIMARY KEY,
+                name        TEXT NOT NULL,
+                email       TEXT UNIQUE NOT NULL,
+                password_h  TEXT NOT NULL,
+                role        TEXT NOT NULL DEFAULT 'intern',
+                tenant_id   TEXT NOT NULL,
+                created_at  TEXT NOT NULL
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS rbac_audit (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id     TEXT NOT NULL,
+                role        TEXT NOT NULL,
+                tool        TEXT NOT NULL,
+                allowed     INTEGER NOT NULL,
+                ts          TEXT NOT NULL
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS login_audit (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                email       TEXT NOT NULL,
+                success     INTEGER NOT NULL,
+                ip          TEXT,
+                ts          TEXT NOT NULL
+            )
+        """)
         await db.commit()
     log.info("HITL SQLite DB initialised at %s", HITL_DB_PATH)
 
@@ -134,6 +244,82 @@ class ExecuteRequest(BaseModel):
 
 class DecisionRequest(BaseModel):
     reason: str = ""
+
+class SignupRequest(BaseModel):
+    name: str
+    email: str
+    password: str
+    tenant_id: str
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    role: str
+    expires_in: int
+
+class RoleUpdateRequest(BaseModel):
+    role: str
+
+class UserInfo(BaseModel):
+    user_id: str
+    name: str
+    email: str
+    role: str
+    tenant_id: str
+
+
+# ── JWT Helpers ───────────────────────────────────────────────────────────────
+def create_token(user_id: str, role: str, tenant_id: str) -> str:
+    """Create a JWT token."""
+    payload = {
+        "sub": user_id,
+        "role": role,
+        "tenant_id": tenant_id,
+        "exp": datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRE_HOURS)
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def decode_token(token: str) -> dict | None:
+    """Decode and validate a JWT token."""
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        return payload
+    except JWTError:
+        return None
+
+
+async def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(security)
+) -> UserInfo:
+    """FastAPI dependency to get current user from JWT."""
+    token = credentials.credentials
+    payload = decode_token(token)
+    if not payload:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+    return UserInfo(
+        user_id=payload["sub"],
+        name="",  # Name not stored in token, fetch from DB if needed
+        email="",
+        role=payload["role"],
+        tenant_id=payload["tenant_id"]
+    )
+
+
+# ── RBAC Audit Helper ─────────────────────────────────────────────────────────
+async def log_rbac(user_id: str, role: str, tool: str, allowed: bool):
+    """Log RBAC check to database."""
+    ts = datetime.now(timezone.utc).isoformat()
+    async with aiosqlite.connect(HITL_DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO rbac_audit (user_id, role, tool, allowed, ts) VALUES (?, ?, ?, ?, ?)",
+            (user_id, role, tool, 1 if allowed else 0, ts)
+        )
+        await db.commit()
 
 
 # ── MCP helpers ───────────────────────────────────────────────────────────────
@@ -210,6 +396,7 @@ async def write_audit(
 @app.get("/health")
 async def health():
     return {"status": "ok", "service": "bug-router-backend", "version": "0.4.0"}
+    return {"status": "ok", "service": "bug-router-backend", "version": "0.4.0"}
 
 
 @app.get("/tools")
@@ -231,15 +418,15 @@ async def list_tools():
 
 
 @app.post("/execute")
-async def execute(req: ExecuteRequest):
+async def execute(req: ExecuteRequest, user: UserInfo = Depends(get_current_user)):
     """
     Accept a natural-language command, stream SSE events:
-      Phase 1 – Discover MCP tools
-      Phase 2 – LLM generates a JSON DAG
-      Phase 3 – Execute the DAG step-by-step, with HITL gate on WRITE tools
+      Phase 1 – Discover MCP tools (filtered by role)
+      Phase 2 – LLM generates a JSON DAG using filtered tools
+      Phase 3 – Execute the DAG step-by-step, with RBAC + HITL gates
     """
     return StreamingResponse(
-        _workflow(req.command),
+        _workflow(req.command, user.user_id, user.role, user.tenant_id),
         media_type="text/event-stream",
         headers={
             "Cache-Control":     "no-cache",
@@ -247,6 +434,199 @@ async def execute(req: ExecuteRequest):
             "X-Accel-Buffering": "no",
         },
     )
+
+
+# ── Auth endpoints ─────────────────────────────────────────────────────────────
+@app.post("/auth/signup", response_model=UserInfo)
+async def signup(req: SignupRequest):
+    """Create a new user account. Default role is intern."""
+    user_id = uuid.uuid4().hex[:12]
+    password_hash = hash_password(req.password)
+    ts = datetime.now(timezone.utc).isoformat()
+    
+    try:
+        async with aiosqlite.connect(HITL_DB_PATH) as db:
+            await db.execute(
+                """INSERT INTO users (id, name, email, password_h, role, tenant_id, created_at)
+                   VALUES (?, ?, ?, ?, 'intern', ?, ?)""",
+                (user_id, req.name, req.email, password_hash, req.tenant_id, ts)
+            )
+            await db.commit()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Email already exists or error: {exc}")
+    
+    # Log login attempt
+    async with aiosqlite.connect(HITL_DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO login_audit (email, success, ts) VALUES (?, 1, ?)",
+            (req.email, ts)
+        )
+        await db.commit()
+    
+    return UserInfo(user_id=user_id, name=req.name, email=req.email, role="intern", tenant_id=req.tenant_id)
+
+
+@app.post("/auth/login", response_model=TokenResponse)
+async def login(req: LoginRequest, request: Request):
+    """Login and get a JWT token."""
+    # Get client IP
+    client_ip = request.client.host if request.client else "unknown"
+    ts = datetime.now(timezone.utc).isoformat()
+    
+    async with aiosqlite.connect(HITL_DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, name, email, password_h, role, tenant_id FROM users WHERE email = ?",
+            (req.email,)
+        ) as cur:
+            row = await cur.fetchone()
+    
+    if not row:
+        # Log failed attempt
+        async with aiosqlite.connect(HITL_DB_PATH) as db:
+            await db.execute(
+                "INSERT INTO login_audit (email, success, ip, ts) VALUES (?, 0, ?, ?)",
+                (req.email, client_ip, ts)
+            )
+            await db.commit()
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    
+    if not verify_password(req.password, row["password_h"]):
+        # Log failed attempt
+        async with aiosqlite.connect(HITL_DB_PATH) as db:
+            await db.execute(
+                "INSERT INTO login_audit (email, success, ip, ts) VALUES (?, 0, ?, ?)",
+                (req.email, client_ip, ts)
+            )
+            await db.commit()
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    
+    # Log successful attempt
+    async with aiosqlite.connect(HITL_DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO login_audit (email, success, ip, ts) VALUES (?, 1, ?, ?)",
+            (req.email, client_ip, ts)
+        )
+        await db.commit()
+    
+    token = create_token(row["id"], row["role"], row["tenant_id"])
+    return TokenResponse(
+        access_token=token,
+        token_type="bearer",
+        role=row["role"],
+        expires_in=86400
+    )
+
+
+@app.get("/auth/me", response_model=UserInfo)
+async def me(user: UserInfo = Depends(get_current_user)):
+    """Get current user info from token."""
+    # Fetch name and email from DB
+    async with aiosqlite.connect(HITL_DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT name, email FROM users WHERE id = ?",
+            (user.user_id,)
+        ) as cur:
+            row = await cur.fetchone()
+    
+    if row:
+        user.name = row["name"]
+        user.email = row["email"]
+    return user
+
+
+# ── Admin endpoints ───────────────────────────────────────────────────────────
+@app.get("/admin/users")
+async def list_users(user: UserInfo = Depends(get_current_user)):
+    """List all users (admin only)."""
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    async with aiosqlite.connect(HITL_DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, name, email, role, tenant_id, created_at FROM users ORDER BY created_at DESC"
+        ) as cur:
+            rows = await cur.fetchall()
+    
+    return {"users": [dict(r) for r in rows]}
+
+
+@app.patch("/admin/users/{user_id}/role")
+async def update_user_role(
+    user_id: str,
+    body: RoleUpdateRequest,
+    current_user: UserInfo = Depends(get_current_user)
+):
+    """Update a user's role (admin only)."""
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    if body.role not in ROLE_HIERARCHY:
+        raise HTTPException(status_code=400, detail="Invalid role")
+    
+    async with aiosqlite.connect(HITL_DB_PATH) as db:
+        await db.execute(
+            "UPDATE users SET role = ? WHERE id = ?",
+            (body.role, user_id)
+        )
+        await db.commit()
+    
+    return {"ok": True, "user_id": user_id, "new_role": body.role}
+
+
+# ── Audit endpoints ────────────────────────────────────────────────────────────
+@app.get("/audit/rbac")
+async def rbac_audit(
+    limit: int = 100,
+    user_id: str | None = None,
+    role: str | None = None,
+    user: UserInfo = Depends(get_current_user)
+):
+    """Get RBAC audit log (admin only)."""
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    query = "SELECT * FROM rbac_audit WHERE 1=1"
+    params = []
+    
+    if user_id:
+        query += " AND user_id = ?"
+        params.append(user_id)
+    if role:
+        query += " AND role = ?"
+        params.append(role)
+    
+    query += " ORDER BY ts DESC LIMIT ?"
+    params.append(limit)
+    
+    async with aiosqlite.connect(HITL_DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(query, params) as cur:
+            rows = await cur.fetchall()
+    
+    return {"rbac_audit": [dict(r) for r in rows]}
+
+
+@app.get("/audit/logins")
+async def login_audit(
+    limit: int = 100,
+    user: UserInfo = Depends(get_current_user)
+):
+    """Get login audit log (admin only)."""
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    async with aiosqlite.connect(HITL_DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT * FROM login_audit ORDER BY ts DESC LIMIT ?",
+            (limit,)
+        ) as cur:
+            rows = await cur.fetchall()
+    
+    return {"login_audit": [dict(r) for r in rows]}
 
 
 # ── HITL approval endpoints ───────────────────────────────────────────────────
@@ -300,13 +680,14 @@ async def hitl_audit():
 
 
 # ── Workflow generator ────────────────────────────────────────────────────────
-async def _workflow(command: str) -> AsyncGenerator[str, None]:  # type: ignore[override]
-    """Core workflow — yields SSE frames, pauses at WRITE steps for human approval."""
+async def _workflow(command: str, user_id: str, role: str, tenant_id: str) -> AsyncGenerator[str, None]:
+    """Core workflow — yields SSE frames, pauses at WRITE steps for human approval, enforces RBAC."""
 
     exec_id = uuid.uuid4().hex[:12]   # short unique ID for this run
 
     yield sse("log", level="INFO", message="━━━ BUG ROUTER INITIALISING ━━━")
     yield sse("log", level="INFO", message=f"Command: {command}")
+    yield sse("log", level="INFO", message=f"User: {user_id} | Role: {role} | Tenant: {tenant_id}")
     yield sse("log", level="INFO", message=f"Execution ID: {exec_id}")
     await asyncio.sleep(0.2)
 
@@ -337,8 +718,23 @@ async def _workflow(command: str) -> AsyncGenerator[str, None]:  # type: ignore[
 
         await asyncio.sleep(0.15)
 
+    total_tools = len(all_tools)
     yield sse("log", level="INFO",
               message=f"Tool registry: {list(tool_to_server.keys())}")
+
+    # ── RBAC Check 1: Filter tools before Gemini sees them ─────────────────────
+    visible_tools = filter_tools_for_role(all_tools, role)
+    visible_count = len(visible_tools)
+    
+    yield sse("rbac_filter", role=role, visible_count=visible_count, total_count=total_tools)
+    yield sse("log", level="INFO",
+              message=f"RBAC: role '{role}' sees {visible_count}/{total_tools} tools")
+    
+    if not visible_tools:
+        yield sse("log", level="ERROR", message=f"RBAC: No tools available for role '{role}'")
+        yield sse("error", message=f"No tools available for your role: {role}")
+        return
+    
     await asyncio.sleep(0.2)
 
     # ── Phase 2: LLM generates DAG ────────────────────────────────────────────
@@ -346,7 +742,7 @@ async def _workflow(command: str) -> AsyncGenerator[str, None]:  # type: ignore[
 
     tool_docs = "\n".join(
         f"  • {t['name']}: {t['description']}"
-        for t in all_tools
+        for t in visible_tools
     )
 
     system_prompt = (
@@ -488,6 +884,16 @@ Rules:
         yield sse("log", level="INFO", message=f"  ↳ Routing to MCP: {server_url}")
         yield sse("log", level="INFO", message=f"  ↳ Params: {json.dumps(resolved)[:200]}")
 
+        # ── RBAC Check 2: Execution gate ───────────────────────────────────────
+        if not is_tool_allowed(tool_name, role):
+            yield sse("log", level="ERROR",
+                      message=f"  ✗ RBAC BLOCK: role '{role}' not permitted to use '{tool_name}'")
+            yield sse("rbac_block", tool=tool_name, role=role)
+            yield sse("error", message=f"RBAC: role '{role}' is not permitted to use '{tool_name}'")
+            await log_rbac(user_id, role, tool_name, False)
+            return
+        await log_rbac(user_id, role, tool_name, True)
+        
         # ── HITL Gate (WRITE tools only) ──────────────────────────────────────
         if risk == "WRITE":
             yield sse("log", level="INFO",

@@ -42,6 +42,14 @@ interface HitlRequest {
   };
 }
 
+interface User {
+  user_id: string;
+  name: string;
+  email: string;
+  role: string;
+  tenant_id: string;
+}
+
 // ── Colour helpers ────────────────────────────────────────────────────────────
 const LEVEL_COLOR: Record<LogLevel, string> = {
   INFO: "var(--text-dim)",
@@ -577,6 +585,20 @@ export default function Home() {
   const logsEndRef = useRef<HTMLDivElement>(null);
   const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
+  // Auth state
+  const [showAuthModal, setShowAuthModal] = useState(true);
+  const [authMode, setAuthMode] = useState<"login" | "signup">("login");
+  const [authError, setAuthError] = useState("");
+  const [authLoading, setAuthLoading] = useState(false);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [token, setToken] = useState("");
+
+  // Auth form fields
+  const [signupName, setSignupName] = useState("");
+  const [signupTenant, setSignupTenant] = useState("");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+
   // Auto-scroll terminal
   useEffect(() => {
     logsEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -594,8 +616,64 @@ export default function Home() {
     ]);
   }
 
+  async function handleAuth(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthError("");
+    setAuthLoading(true);
+
+    try {
+      if (authMode === "signup") {
+        const res = await fetch(`${apiUrl}/auth/signup`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: signupName,
+            email: authEmail,
+            password: authPassword,
+            tenant_id: signupTenant,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Signup failed");
+        setCurrentUser(data);
+        setShowAuthModal(false);
+      } else {
+        const res = await fetch(`${apiUrl}/auth/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: authEmail, password: authPassword }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Login failed");
+        setToken(data.access_token);
+        setCurrentUser({ user_id: data.access_token, name: "", email: authEmail, role: data.role, tenant_id: "" });
+        setShowAuthModal(false);
+      }
+    } catch (err: any) {
+      setAuthError(err.message);
+    } finally {
+      setAuthLoading(false);
+    }
+  }
+
+  async function handleLogout() {
+    setToken("");
+    setCurrentUser(null);
+    setShowAuthModal(true);
+    setAuthMode("login");
+    setAuthEmail("");
+    setAuthPassword("");
+    setSignupName("");
+    setSignupTenant("");
+  }
+
   async function handleExecute() {
     if (!command.trim() || isRunning) return;
+    if (!token) {
+      addLog("ERROR", "Please login first");
+      setShowAuthModal(true);
+      return;
+    }
 
     setIsRunning(true);
     setLogs([]);
@@ -611,7 +689,10 @@ export default function Home() {
     try {
       const res = await fetch(`${apiUrl}/execute`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { 
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`
+        },
         body: JSON.stringify({ command }),
       });
 
@@ -773,6 +854,171 @@ export default function Home() {
         />
       )}
 
+      {/* ── Auth Modal ────────────────────────────────────────────────────────── */}
+      {showAuthModal && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(6,12,20,0.9)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 2000,
+          }}
+        >
+          <div
+            style={{
+              background: "var(--bg-surface)",
+              border: "1px solid var(--border)",
+              borderRadius: 4,
+              width: "min(400px, 90vw)",
+              padding: 24,
+            }}
+          >
+            <h2 style={{ color: "var(--green)", fontSize: 18, marginBottom: 16, fontFamily: "var(--font-display)" }}>
+              {authMode === "login" ? "LOGIN" : "SIGN UP"}
+            </h2>
+            
+            <form onSubmit={handleAuth}>
+              {authMode === "signup" && (
+                <>
+                  <input
+                    type="text"
+                    placeholder="Your Name"
+                    value={signupName}
+                    onChange={(e) => setSignupName(e.target.value)}
+                    required
+                    style={{
+                      width: "100%",
+                      padding: "10px 12px",
+                      marginBottom: 10,
+                      background: "var(--bg)",
+                      border: "1px solid var(--border)",
+                      color: "var(--text-bright)",
+                      fontFamily: "var(--font-mono)",
+                      fontSize: 12,
+                    }}
+                  />
+                  <input
+                    type="text"
+                    placeholder="Tenant/Company ID"
+                    value={signupTenant}
+                    onChange={(e) => setSignupTenant(e.target.value)}
+                    required
+                    style={{
+                      width: "100%",
+                      padding: "10px 12px",
+                      marginBottom: 10,
+                      background: "var(--bg)",
+                      border: "1px solid var(--border)",
+                      color: "var(--text-bright)",
+                      fontFamily: "var(--font-mono)",
+                      fontSize: 12,
+                    }}
+                  />
+                </>
+              )}
+              <input
+                type="email"
+                placeholder="Email"
+                value={authEmail}
+                onChange={(e) => setAuthEmail(e.target.value)}
+                required
+                style={{
+                  width: "100%",
+                  padding: "10px 12px",
+                  marginBottom: 10,
+                  background: "var(--bg)",
+                  border: "1px solid var(--border)",
+                  color: "var(--text-bright)",
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 12,
+                }}
+              />
+              <input
+                type="password"
+                placeholder="Password"
+                value={authPassword}
+                onChange={(e) => setAuthPassword(e.target.value)}
+                required
+                style={{
+                  width: "100%",
+                  padding: "10px 12px",
+                  marginBottom: 16,
+                  background: "var(--bg)",
+                  border: "1px solid var(--border)",
+                  color: "var(--text-bright)",
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 12,
+                }}
+              />
+              
+              {authError && (
+                <div style={{ color: "var(--red)", fontSize: 11, marginBottom: 12 }}>
+                  {authError}
+                </div>
+              )}
+              
+              <button
+                type="submit"
+                disabled={authLoading}
+                style={{
+                  width: "100%",
+                  padding: "10px 0",
+                  background: "var(--green)",
+                  color: "var(--bg)",
+                  border: "none",
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  letterSpacing: "0.1em",
+                  cursor: authLoading ? "not-allowed" : "pointer",
+                }}
+              >
+                {authLoading ? "LOADING..." : authMode === "login" ? "LOGIN" : "SIGN UP"}
+              </button>
+            </form>
+            
+            <div style={{ marginTop: 16, textAlign: "center", fontSize: 11 }}>
+              {authMode === "login" ? (
+                <>
+                  <span style={{ color: "var(--text-dim)" }}>No account? </span>
+                  <button
+                    onClick={() => { setAuthMode("signup"); setAuthError(""); }}
+                    style={{
+                      background: "none",
+                      border: "none",
+                      color: "var(--blue)",
+                      cursor: "pointer",
+                      fontSize: 11,
+                    }}
+                  >
+                    Sign up
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span style={{ color: "var(--text-dim)" }}>Have an account? </span>
+                  <button
+                    onClick={() => { setAuthMode("login"); setAuthError(""); }}
+                    style={{
+                      background: "none",
+                      border: "none",
+                      color: "var(--blue)",
+                      cursor: "pointer",
+                      fontSize: 11,
+                    }}
+                  >
+                    Login
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── Header ────────────────────────────────────────────────────────── */}
       <header
         style={{
@@ -850,6 +1096,29 @@ export default function Home() {
             </div>
           ))}
         </div>
+
+        {/* User info */}
+        {currentUser && (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
+            <span style={{ fontSize: 9, color: "var(--text-dim)" }}>Logged in as:</span>
+            <span style={{ fontSize: 10, color: "var(--blue)", fontFamily: "var(--font-mono)" }}>
+              {currentUser.email} ({currentUser.role})
+            </span>
+            <button
+              onClick={handleLogout}
+              style={{
+                fontSize: 8,
+                color: "var(--text-dim)",
+                background: "none",
+                border: "1px solid var(--border)",
+                padding: "2px 6px",
+                cursor: "pointer",
+              }}
+            >
+              LOGOUT
+            </button>
+          </div>
+        )}
       </header>
 
       {/* ── Command Input ──────────────────────────────────────────────────── */}
