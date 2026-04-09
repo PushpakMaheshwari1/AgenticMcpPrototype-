@@ -90,4 +90,3 @@ List all open Jira tickets and post a summary to #standup
 Pre-loaded tickets: `BUG-12` (Database timeout issue) and `BUG-13` (Login redirect loop on mobile)
 
 ---
-
