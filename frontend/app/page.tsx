@@ -623,6 +623,7 @@ export default function Home() {
 
     try {
       if (authMode === "signup") {
+        // 1. Create account
         const res = await fetch(`${apiUrl}/auth/signup`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -635,9 +636,25 @@ export default function Home() {
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || "Signup failed");
-        setCurrentUser(data);
+        // 2. Auto-login after signup to get JWT token
+        const loginRes = await fetch(`${apiUrl}/auth/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: authEmail, password: authPassword }),
+        });
+        const loginData = await loginRes.json();
+        if (!loginRes.ok) throw new Error(loginData.detail || "Auto-login after signup failed");
+        const tok = loginData.access_token;
+        setToken(tok);
+        // 3. Fetch full user info
+        const meRes = await fetch(`${apiUrl}/auth/me`, {
+          headers: { Authorization: `Bearer ${tok}` },
+        });
+        const meData = await meRes.json();
+        setCurrentUser(meData);
         setShowAuthModal(false);
       } else {
+        // Login flow
         const res = await fetch(`${apiUrl}/auth/login`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -645,8 +662,14 @@ export default function Home() {
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || "Login failed");
-        setToken(data.access_token);
-        setCurrentUser({ user_id: data.access_token, name: "", email: authEmail, role: data.role, tenant_id: "" });
+        const tok = data.access_token;
+        setToken(tok);
+        // Fetch full user info from /auth/me
+        const meRes = await fetch(`${apiUrl}/auth/me`, {
+          headers: { Authorization: `Bearer ${tok}` },
+        });
+        const meData = await meRes.json();
+        setCurrentUser(meData);
         setShowAuthModal(false);
       }
     } catch (err: any) {
@@ -845,7 +868,7 @@ export default function Home() {
         margin: "0 auto",
       }}
     >
-      {/* ── HITL Approval Modal (renders on top of everything) ─────────────── */}
+      {/* ── HITL Approval Modal (renders on top of everything) ───────────────── */}
       {hitlRequest && (
         <ApprovalModal
           request={hitlRequest}
@@ -854,171 +877,270 @@ export default function Home() {
         />
       )}
 
-      {/* ── Auth Modal ────────────────────────────────────────────────────────── */}
       {showAuthModal && (
         <div
           style={{
             position: "fixed",
             inset: 0,
-            background: "rgba(6,12,20,0.9)",
+            background: "rgba(4,9,16,0.92)",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
             zIndex: 2000,
+            backdropFilter: "blur(8px)",
+            animation: "fade-up 0.3s ease-out",
           }}
         >
           <div
             style={{
-              background: "var(--bg-surface)",
-              border: "1px solid var(--border)",
-              borderRadius: 4,
-              width: "min(400px, 90vw)",
-              padding: 24,
+              background: "linear-gradient(145deg, #0d1f35 0%, #0b1623 60%, #060c14 100%)",
+              border: "1px solid var(--border-lit)",
+              borderRadius: 6,
+              width: "min(440px, 92vw)",
+              overflow: "hidden",
+              boxShadow: "0 0 60px rgba(0,255,163,0.08), 0 0 120px rgba(84,160,255,0.06), inset 0 1px 0 rgba(255,255,255,0.04)",
+              animation: "fade-up 0.3s ease-out",
             }}
           >
-            <h2 style={{ color: "var(--green)", fontSize: 18, marginBottom: 16, fontFamily: "var(--font-display)" }}>
-              {authMode === "login" ? "LOGIN" : "SIGN UP"}
-            </h2>
-            
-            <form onSubmit={handleAuth}>
+            {/* Glowing top border */}
+            <div style={{
+              height: 2,
+              background: "linear-gradient(90deg, transparent, var(--green) 40%, var(--blue) 60%, transparent)",
+              opacity: 0.7,
+            }} />
+
+            {/* Header */}
+            <div style={{
+              padding: "20px 24px 0",
+              display: "flex",
+              flexDirection: "column",
+              gap: 4,
+            }}>
+              <div style={{ fontSize: 9, letterSpacing: "0.35em", color: "var(--green)", marginBottom: 2 }}>
+                BUG ROUTER · SECURE ACCESS
+              </div>
+              <div style={{ display: "flex", gap: 0, marginBottom: 20 }}>
+                <button
+                  onClick={() => { setAuthMode("login"); setAuthError(""); }}
+                  style={{
+                    flex: 1,
+                    padding: "10px 0",
+                    background: authMode === "login" ? "rgba(0,255,163,0.08)" : "transparent",
+                    border: "none",
+                    borderBottom: authMode === "login" ? "2px solid var(--green)" : "2px solid var(--border)",
+                    color: authMode === "login" ? "var(--green)" : "var(--text-dim)",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    letterSpacing: "0.15em",
+                    cursor: "pointer",
+                    transition: "all 0.2s",
+                  }}
+                >
+                  LOGIN
+                </button>
+                <button
+                  onClick={() => { setAuthMode("signup"); setAuthError(""); }}
+                  style={{
+                    flex: 1,
+                    padding: "10px 0",
+                    background: authMode === "signup" ? "rgba(84,160,255,0.08)" : "transparent",
+                    border: "none",
+                    borderBottom: authMode === "signup" ? "2px solid var(--blue)" : "2px solid var(--border)",
+                    color: authMode === "signup" ? "var(--blue)" : "var(--text-dim)",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    letterSpacing: "0.15em",
+                    cursor: "pointer",
+                    transition: "all 0.2s",
+                  }}
+                >
+                  SIGN UP
+                </button>
+              </div>
+            </div>
+
+            {/* Form */}
+            <form onSubmit={handleAuth} style={{ padding: "0 24px 24px", display: "flex", flexDirection: "column", gap: 10 }}>
               {authMode === "signup" && (
                 <>
-                  <input
-                    type="text"
-                    placeholder="Your Name"
-                    value={signupName}
-                    onChange={(e) => setSignupName(e.target.value)}
-                    required
-                    style={{
-                      width: "100%",
-                      padding: "10px 12px",
-                      marginBottom: 10,
-                      background: "var(--bg)",
-                      border: "1px solid var(--border)",
-                      color: "var(--text-bright)",
-                      fontFamily: "var(--font-mono)",
-                      fontSize: 12,
-                    }}
-                  />
-                  <input
-                    type="text"
-                    placeholder="Tenant/Company ID"
-                    value={signupTenant}
-                    onChange={(e) => setSignupTenant(e.target.value)}
-                    required
-                    style={{
-                      width: "100%",
-                      padding: "10px 12px",
-                      marginBottom: 10,
-                      background: "var(--bg)",
-                      border: "1px solid var(--border)",
-                      color: "var(--text-bright)",
-                      fontFamily: "var(--font-mono)",
-                      fontSize: 12,
-                    }}
-                  />
+                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    <label style={{ fontSize: 9, letterSpacing: "0.15em", color: "var(--text-dim)" }}>FULL NAME</label>
+                    <input
+                      type="text"
+                      placeholder="Jane Doe"
+                      value={signupName}
+                      onChange={(e) => setSignupName(e.target.value)}
+                      required
+                      autoFocus
+                      style={{
+                        width: "100%",
+                        padding: "10px 14px",
+                        background: "rgba(255,255,255,0.03)",
+                        border: "1px solid var(--border-lit)",
+                        borderRadius: 3,
+                        color: "var(--text-bright)",
+                        fontFamily: "var(--font-mono)",
+                        fontSize: 12,
+                        outline: "none",
+                        transition: "border-color 0.2s",
+                      }}
+                    />
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    <label style={{ fontSize: 9, letterSpacing: "0.15em", color: "var(--text-dim)" }}>TENANT / COMPANY ID</label>
+                    <input
+                      type="text"
+                      placeholder="acme-corp"
+                      value={signupTenant}
+                      onChange={(e) => setSignupTenant(e.target.value)}
+                      required
+                      style={{
+                        width: "100%",
+                        padding: "10px 14px",
+                        background: "rgba(255,255,255,0.03)",
+                        border: "1px solid var(--border-lit)",
+                        borderRadius: 3,
+                        color: "var(--text-bright)",
+                        fontFamily: "var(--font-mono)",
+                        fontSize: 12,
+                        outline: "none",
+                      }}
+                    />
+                  </div>
                 </>
               )}
-              <input
-                type="email"
-                placeholder="Email"
-                value={authEmail}
-                onChange={(e) => setAuthEmail(e.target.value)}
-                required
-                style={{
-                  width: "100%",
-                  padding: "10px 12px",
-                  marginBottom: 10,
-                  background: "var(--bg)",
-                  border: "1px solid var(--border)",
-                  color: "var(--text-bright)",
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 12,
-                }}
-              />
-              <input
-                type="password"
-                placeholder="Password"
-                value={authPassword}
-                onChange={(e) => setAuthPassword(e.target.value)}
-                required
-                style={{
-                  width: "100%",
-                  padding: "10px 12px",
-                  marginBottom: 16,
-                  background: "var(--bg)",
-                  border: "1px solid var(--border)",
-                  color: "var(--text-bright)",
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 12,
-                }}
-              />
-              
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                <label style={{ fontSize: 9, letterSpacing: "0.15em", color: "var(--text-dim)" }}>EMAIL</label>
+                <input
+                  type="email"
+                  placeholder="you@company.com"
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  required
+                  autoFocus={authMode === "login"}
+                  style={{
+                    width: "100%",
+                    padding: "10px 14px",
+                    background: "rgba(255,255,255,0.03)",
+                    border: "1px solid var(--border-lit)",
+                    borderRadius: 3,
+                    color: "var(--text-bright)",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: 12,
+                    outline: "none",
+                  }}
+                />
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                <label style={{ fontSize: 9, letterSpacing: "0.15em", color: "var(--text-dim)" }}>PASSWORD</label>
+                <input
+                  type="password"
+                  placeholder="••••••••"
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  required
+                  style={{
+                    width: "100%",
+                    padding: "10px 14px",
+                    background: "rgba(255,255,255,0.03)",
+                    border: "1px solid var(--border-lit)",
+                    borderRadius: 3,
+                    color: "var(--text-bright)",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: 12,
+                    outline: "none",
+                  }}
+                />
+              </div>
+
+              {authMode === "signup" && (
+                <div style={{
+                  padding: "8px 12px",
+                  background: "rgba(84,160,255,0.06)",
+                  border: "1px solid rgba(84,160,255,0.2)",
+                  borderRadius: 3,
+                  fontSize: 10,
+                  color: "var(--blue)",
+                  lineHeight: 1.6,
+                }}>
+                  ℹ New accounts are assigned <strong>intern</strong> role by default.
+                  An admin can upgrade your role after sign-up.
+                </div>
+              )}
+
               {authError && (
-                <div style={{ color: "var(--red)", fontSize: 11, marginBottom: 12 }}>
+                <div style={{
+                  padding: "8px 12px",
+                  background: "rgba(255,69,88,0.08)",
+                  border: "1px solid rgba(255,69,88,0.3)",
+                  borderRadius: 3,
+                  color: "var(--red)",
+                  fontSize: 11,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                }}>
+                  <span style={{ flexShrink: 0 }}>✗</span>
                   {authError}
                 </div>
               )}
-              
+
               <button
                 type="submit"
                 disabled={authLoading}
                 style={{
+                  marginTop: 4,
                   width: "100%",
-                  padding: "10px 0",
-                  background: "var(--green)",
-                  color: "var(--bg)",
-                  border: "none",
+                  padding: "12px 0",
+                  background: authLoading
+                    ? "transparent"
+                    : authMode === "login"
+                      ? "linear-gradient(90deg, var(--green-dim), var(--green))"
+                      : "linear-gradient(90deg, #3a7bd5, var(--blue))",
+                  color: authLoading ? "var(--text-dim)" : "var(--bg)",
+                  border: authLoading
+                    ? "1px solid var(--border)"
+                    : authMode === "login"
+                      ? "1px solid var(--green)"
+                      : "1px solid var(--blue)",
+                  borderRadius: 3,
                   fontFamily: "var(--font-mono)",
                   fontSize: 12,
                   fontWeight: 700,
-                  letterSpacing: "0.1em",
+                  letterSpacing: "0.15em",
                   cursor: authLoading ? "not-allowed" : "pointer",
+                  transition: "all 0.2s",
                 }}
               >
-                {authLoading ? "LOADING..." : authMode === "login" ? "LOGIN" : "SIGN UP"}
+                {authLoading ? (
+                  <span style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
+                    <span style={{
+                      display: "inline-block",
+                      width: 10, height: 10,
+                      border: "1.5px solid var(--text-dim)",
+                      borderTopColor: "transparent",
+                      borderRadius: "50%",
+                      animation: "spin 0.7s linear infinite",
+                    }} />
+                    AUTHENTICATING…
+                  </span>
+                ) : authMode === "login" ? "LOGIN →" : "CREATE ACCOUNT →"}
               </button>
-            </form>
-            
-            <div style={{ marginTop: 16, textAlign: "center", fontSize: 11 }}>
-              {authMode === "login" ? (
-                <>
-                  <span style={{ color: "var(--text-dim)" }}>No account? </span>
-                  <button
-                    onClick={() => { setAuthMode("signup"); setAuthError(""); }}
-                    style={{
-                      background: "none",
-                      border: "none",
-                      color: "var(--blue)",
-                      cursor: "pointer",
-                      fontSize: 11,
-                    }}
-                  >
-                    Sign up
-                  </button>
-                </>
-              ) : (
-                <>
-                  <span style={{ color: "var(--text-dim)" }}>Have an account? </span>
-                  <button
-                    onClick={() => { setAuthMode("login"); setAuthError(""); }}
-                    style={{
-                      background: "none",
-                      border: "none",
-                      color: "var(--blue)",
-                      cursor: "pointer",
-                      fontSize: 11,
-                    }}
-                  >
-                    Login
-                  </button>
-                </>
+
+              {/* Quick demo hints */}
+              {authMode === "login" && (
+                <div style={{ fontSize: 9, color: "var(--text-dim)", textAlign: "center", lineHeight: 1.8 }}>
+                  Demo accounts: admin@test.com · engineer@test.com · senior@test.com
+                  <br />
+                  <span style={{ opacity: 0.6 }}>password: <code style={{ color: "var(--amber)" }}>password</code></span>
+                </div>
               )}
-            </div>
+            </form>
           </div>
         </div>
       )}
-
       {/* ── Header ────────────────────────────────────────────────────────── */}
       <header
         style={{
@@ -1097,13 +1219,38 @@ export default function Home() {
           ))}
         </div>
 
-        {/* User info */}
+        {/* User info + role badge */}
         {currentUser && (
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
-            <span style={{ fontSize: 9, color: "var(--text-dim)" }}>Logged in as:</span>
-            <span style={{ fontSize: 10, color: "var(--blue)", fontFamily: "var(--font-mono)" }}>
-              {currentUser.email} ({currentUser.role})
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 9, color: "var(--text-dim)" }}>AUTHENTICATED ·</span>
+            <span style={{ fontSize: 10, color: "var(--text)", fontFamily: "var(--font-mono)" }}>
+              {currentUser.name || currentUser.email}
             </span>
+            {/* Role badge */}
+            {(() => {
+              const roleColors: Record<string, { bg: string; border: string; text: string }> = {
+                intern:   { bg: "rgba(74,112,144,0.12)",  border: "var(--border-lit)",   text: "var(--text-dim)" },
+                engineer: { bg: "rgba(84,160,255,0.12)",  border: "var(--blue)",          text: "var(--blue)" },
+                senior:   { bg: "rgba(255,163,64,0.12)",  border: "var(--amber)",         text: "var(--amber)" },
+                admin:    { bg: "rgba(0,255,163,0.12)",   border: "var(--green)",         text: "var(--green)" },
+              };
+              const rc = roleColors[currentUser.role] ?? roleColors.intern;
+              return (
+                <span style={{
+                  fontSize: 9,
+                  letterSpacing: "0.15em",
+                  fontWeight: 700,
+                  color: rc.text,
+                  background: rc.bg,
+                  border: `1px solid ${rc.border}`,
+                  padding: "2px 8px",
+                  borderRadius: 2,
+                }}>
+                  {currentUser.role.toUpperCase()}
+                </span>
+              );
+            })()}
+            <span style={{ fontSize: 9, color: "var(--text-dim)" }}>· {currentUser.tenant_id}</span>
             <button
               onClick={handleLogout}
               style={{
@@ -1111,12 +1258,33 @@ export default function Home() {
                 color: "var(--text-dim)",
                 background: "none",
                 border: "1px solid var(--border)",
-                padding: "2px 6px",
+                padding: "2px 8px",
                 cursor: "pointer",
+                borderRadius: 2,
+                letterSpacing: "0.1em",
+                transition: "all 0.15s",
               }}
             >
               LOGOUT
             </button>
+            {currentUser?.role === "admin" && (
+              <a
+                href="/admin"
+                style={{
+                  fontSize: 8,
+                  color: "var(--green)",
+                  background: "rgba(0,255,163,0.07)",
+                  border: "1px solid var(--green)",
+                  padding: "2px 8px",
+                  borderRadius: 2,
+                  letterSpacing: "0.1em",
+                  textDecoration: "none",
+                  transition: "all 0.15s",
+                }}
+              >
+                ⚙ ADMIN CONSOLE
+              </a>
+            )}
           </div>
         )}
       </header>

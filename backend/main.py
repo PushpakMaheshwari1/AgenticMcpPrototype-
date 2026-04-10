@@ -161,7 +161,6 @@ HITL_GATES: dict[str, dict] = {}
 
 # ── FastAPI app ───────────────────────────────────────────────────────────────
 app = FastAPI(title="Bug Router Orchestrator", version="0.4.0")
-app = FastAPI(title="Bug Router Orchestrator", version="0.4.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -234,8 +233,28 @@ async def init_db():
                 ts          TEXT NOT NULL
             )
         """)
+
+        # ── Seed demo users (INSERT OR IGNORE — never overwrites existing rows) ─
+        # Password "password" → SHA-256: 5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8
+        SEED_PASSWORD_HASH = "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8"
+        seed_users = [
+            ("admin001",    "Admin User",    "admin@test.com",    SEED_PASSWORD_HASH, "admin",    "acme"),
+            ("engineer001", "Engineer User", "engineer@test.com", SEED_PASSWORD_HASH, "engineer", "acme"),
+            ("senior001",   "Senior User",   "senior@test.com",   SEED_PASSWORD_HASH, "senior",   "acme"),
+            ("intern001",   "Intern User",   "intern@test.com",   SEED_PASSWORD_HASH, "intern",   "acme"),
+        ]
+        for uid, name, email, pw_hash, role, tenant in seed_users:
+            await db.execute(
+                """INSERT OR IGNORE INTO users
+                   (id, name, email, password_h, role, tenant_id, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, '2024-01-01T00:00:00Z')""",
+                (uid, name, email, pw_hash, role, tenant),
+            )
+        # ── End seed ──────────────────────────────────────────────────────────
+
         await db.commit()
     log.info("HITL SQLite DB initialised at %s", HITL_DB_PATH)
+    log.info("Demo accounts seeded (password='password'): admin@test.com, engineer@test.com, senior@test.com, intern@test.com")
 
 
 # ── Pydantic models ───────────────────────────────────────────────────────────
@@ -396,7 +415,6 @@ async def write_audit(
 @app.get("/health")
 async def health():
     return {"status": "ok", "service": "bug-router-backend", "version": "0.4.0"}
-    return {"status": "ok", "service": "bug-router-backend", "version": "0.4.0"}
 
 
 @app.get("/tools")
@@ -454,15 +472,7 @@ async def signup(req: SignupRequest):
             await db.commit()
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Email already exists or error: {exc}")
-    
-    # Log login attempt
-    async with aiosqlite.connect(HITL_DB_PATH) as db:
-        await db.execute(
-            "INSERT INTO login_audit (email, success, ts) VALUES (?, 1, ?)",
-            (req.email, ts)
-        )
-        await db.commit()
-    
+
     return UserInfo(user_id=user_id, name=req.name, email=req.email, role="intern", tenant_id=req.tenant_id)
 
 
