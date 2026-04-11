@@ -559,14 +559,47 @@ const PRESET_GROUPS = [
     ],
   },
   {
-    label: "ALL 4 SERVERS",
+    label: "NOTION",
+    color: "var(--purple)",
+    presets: [
+      "List all Notion pages in the Engineering Planning database and get the Q1 roadmap page",
+      "Get the Incident Post-Mortem page from Notion and create a new summary page in Incident Reports database",
+    ],
+  },
+  {
+    label: "GMAIL → GCAL",
+    color: "#ff6b9d",
+    presets: [
+      "List my unread Gmail emails and create a Google Calendar event for the All Hands meeting",
+      "Read email email_001 from Gmail and schedule a 1-hour review meeting in Google Calendar with alice@company.com",
+    ],
+  },
+  {
+    label: "TEAMS → DISCORD",
+    color: "#54aaff",
+    presets: [
+      "Get the latest messages from the Teams incidents channel and post a summary to the Discord alerts channel",
+      "List Teams channels in Engineering team and post the deployment status to Discord deployments channel",
+    ],
+  },
+  {
+    label: "WORKDAY",
+    color: "#4ecdc4",
+    presets: [
+      "Get employee profile for alice@company.com and list her time-off requests from Workday",
+      "Check Bob's Workday profile and submit a 3-day PTO request from 2024-02-05 to 2024-02-07",
+    ],
+  },
+  {
+    label: "ALL 10 SERVERS",
     color: "var(--red)",
     presets: [
       "Read ticket BUG-12, create a GitHub issue for it in acme-corp/backend, log it in the Incidents sheet of sheet_bug_tracker, then notify #dev",
-      "List open Jira tickets, log them into the Summary sheet of sheet_bug_tracker, create a tracking GitHub issue in acme-corp/backend, and notify #general",
+      "List open Jira tickets, post a summary to Teams general channel, send a Gmail to alice@company.com, and create a tracking Notion page in Incident Reports",
     ],
   },
 ];
+
 
 const PRESETS = PRESET_GROUPS.flatMap((g) => g.presets);
 
@@ -1177,18 +1210,24 @@ export default function Home() {
           <div
             style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 4 }}
           >
-            4-Server Gateway · Jira · Slack · GitHub · Google Sheets
+            10-Server Gateway · Jira · Slack · GitHub · Sheets · Notion · Teams · Calendar · Gmail · Discord · Workday
           </div>
         </div>
 
         {/* Service status pills */}
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", maxWidth: 680 }}>
           {[
-            { label: "JIRA", port: "8081", color: "var(--blue)" },
-            { label: "SLACK", port: "8082", color: "var(--green)" },
-            { label: "GITHUB", port: "8083", color: "var(--amber)" },
-            { label: "SHEETS", port: "8084", color: "var(--green)" },
-            { label: "BACKEND", port: "8000", color: "var(--green)" },
+            { label: "JIRA",     port: "8081", color: "var(--blue)" },
+            { label: "SLACK",    port: "8082", color: "var(--green)" },
+            { label: "GITHUB",   port: "8083", color: "var(--amber)" },
+            { label: "SHEETS",   port: "8084", color: "var(--green)" },
+            { label: "NOTION",   port: "8085", color: "var(--purple)" },
+            { label: "TEAMS",    port: "8086", color: "#54aaff" },
+            { label: "CAL",      port: "8087", color: "#ff6b9d" },
+            { label: "GMAIL",    port: "8088", color: "var(--red)" },
+            { label: "DISCORD",  port: "8089", color: "#b06bff" },
+            { label: "WORKDAY",  port: "8090", color: "#4ecdc4" },
+            { label: "BACKEND",  port: "8000", color: "var(--green)" },
           ].map((s) => (
             <div
               key={s.label}
@@ -1487,8 +1526,8 @@ export default function Home() {
           letterSpacing: "0.1em",
         }}
       >
-        <span>AGENTIC MCP GATEWAY v0.2 · 4-SERVER ORCHESTRATION PoC</span>
-        <span>JIRA-MOCK · SLACK-MOCK · GITHUB-MOCK · SHEETS-MOCK · GEMINI FLASH</span>
+        <span>AGENTIC MCP GATEWAY v0.5 · 10-SERVER ORCHESTRATION PoC</span>
+        <span>JIRA · SLACK · GITHUB · SHEETS · NOTION · TEAMS · GCAL · GMAIL · DISCORD · WORKDAY · GEMINI FLASH</span>
       </footer>
     </div>
   );

@@ -78,39 +78,108 @@ if not JWT_SECRET:
     raise ValueError("JWT_SECRET environment variable is required but not set")
 
 # ── Config ────────────────────────────────────────────────────────────────────
-JIRA_MCP_URL   = os.getenv("JIRA_MCP_URL",   "http://jira-mock:8081/sse")
-SLACK_MCP_URL  = os.getenv("SLACK_MCP_URL",  "http://slack-mock:8082/sse")
-GITHUB_MCP_URL = os.getenv("GITHUB_MCP_URL", "http://github-mock:8083/sse")
-SHEETS_MCP_URL = os.getenv("SHEETS_MCP_URL", "http://sheets-mock:8084/sse")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-HITL_DB_PATH   = os.getenv("HITL_DB_PATH",   "/data/hitl.db")
-HITL_TIMEOUT_S = int(os.getenv("HITL_TIMEOUT_S", "300"))
+JIRA_MCP_URL    = os.getenv("JIRA_MCP_URL",    "http://jira-mock:8081/sse")
+SLACK_MCP_URL   = os.getenv("SLACK_MCP_URL",   "http://slack-mock:8082/sse")
+GITHUB_MCP_URL  = os.getenv("GITHUB_MCP_URL",  "http://github-mock:8083/sse")
+SHEETS_MCP_URL  = os.getenv("SHEETS_MCP_URL",  "http://sheets-mock:8084/sse")
+NOTION_MCP_URL  = os.getenv("NOTION_MCP_URL",  "http://notion-mock:8085/sse")
+TEAMS_MCP_URL   = os.getenv("TEAMS_MCP_URL",   "http://teams-mock:8086/sse")
+GCAL_MCP_URL    = os.getenv("GCAL_MCP_URL",    "http://google-calendar-mock:8087/sse")
+GMAIL_MCP_URL   = os.getenv("GMAIL_MCP_URL",   "http://gmail-mock:8088/sse")
+DISCORD_MCP_URL = os.getenv("DISCORD_MCP_URL", "http://discord-mock:8089/sse")
+WORKDAY_MCP_URL = os.getenv("WORKDAY_MCP_URL", "http://workday-mock:8090/sse")
+GEMINI_API_KEY  = os.getenv("GEMINI_API_KEY",  "")
+HITL_DB_PATH    = os.getenv("HITL_DB_PATH",    "/data/hitl.db")
+HITL_TIMEOUT_S  = int(os.getenv("HITL_TIMEOUT_S", "300"))
 
 # ── Role Hierarchy & Tool Permissions ────────────────────────────────────────
 ROLE_HIERARCHY = ["intern", "engineer", "senior", "admin"]
 
 ROLE_TOOL_MAP: dict[str, set[str]] = {
     "intern": {
+        # Jira (read-only)
         "jira_get_ticket",
         "jira_list_open_tickets",
+        # Notion (read-only)
+        "notion_list_pages",
+        # Google Calendar (read-only)
+        "gcal_list_events",
+        # Gmail (read-only)
+        "gmail_list_emails",
+        # Discord (read-only)
+        "discord_list_channels",
+        # Teams (read-only)
+        "teams_list_channels",
+        # Workday (read-only)
+        "workday_get_employee",
+        "workday_list_time_off",
     },
     "engineer": {
+        # Jira
         "jira_get_ticket",
         "jira_list_open_tickets",
+        # Slack
         "slack_post_message",
+        # GitHub
         "github_list_pull_requests",
         "github_get_pull_request",
+        # Notion
+        "notion_list_pages",
+        "notion_get_page",
+        # Google Calendar
+        "gcal_list_events",
+        "gcal_get_event",
+        # Gmail
+        "gmail_list_emails",
+        "gmail_get_email",
+        # Discord
+        "discord_list_channels",
+        "discord_get_messages",
+        # Teams
+        "teams_list_channels",
+        "teams_get_messages",
+        # Workday
+        "workday_get_employee",
+        "workday_list_time_off",
     },
     "senior": {
+        # Jira
         "jira_get_ticket",
         "jira_list_open_tickets",
+        # Slack
         "slack_post_message",
+        # GitHub
         "github_list_pull_requests",
         "github_get_pull_request",
         "github_create_issue",
+        # Sheets
         "sheets_read_range",
         "sheets_list_spreadsheets",
         "sheets_append_row",
+        # Notion
+        "notion_list_pages",
+        "notion_get_page",
+        "notion_create_page",
+        # Google Calendar
+        "gcal_list_events",
+        "gcal_get_event",
+        "gcal_create_event",
+        # Gmail
+        "gmail_list_emails",
+        "gmail_get_email",
+        "gmail_send_email",
+        # Discord
+        "discord_list_channels",
+        "discord_get_messages",
+        "discord_send_message",
+        # Teams
+        "teams_list_channels",
+        "teams_get_messages",
+        "teams_post_message",
+        # Workday
+        "workday_get_employee",
+        "workday_list_time_off",
+        "workday_submit_time_off",
     },
     "admin": set(),  # admin gets all tools - filled at runtime
 }
@@ -144,6 +213,12 @@ RISK_REGISTRY: dict[str, str] = {
     "slack_post_message":       "WRITE",
     "github_create_issue":      "WRITE",
     "sheets_append_row":        "WRITE",
+    "notion_create_page":       "WRITE",
+    "gcal_create_event":        "WRITE",
+    "gmail_send_email":         "WRITE",
+    "discord_send_message":     "WRITE",
+    "teams_post_message":       "WRITE",
+    "workday_submit_time_off":  "WRITE",
     # ── READ (safe, auto-run) ─────────────────────────
     "jira_get_ticket":              "READ",
     "jira_list_open_tickets":       "READ",
@@ -151,6 +226,18 @@ RISK_REGISTRY: dict[str, str] = {
     "github_get_pull_request":      "READ",
     "sheets_read_range":            "READ",
     "sheets_list_spreadsheets":     "READ",
+    "notion_list_pages":            "READ",
+    "notion_get_page":              "READ",
+    "gcal_list_events":             "READ",
+    "gcal_get_event":               "READ",
+    "gmail_list_emails":            "READ",
+    "gmail_get_email":              "READ",
+    "discord_list_channels":        "READ",
+    "discord_get_messages":         "READ",
+    "teams_list_channels":          "READ",
+    "teams_get_messages":           "READ",
+    "workday_get_employee":         "READ",
+    "workday_list_time_off":        "READ",
 }
 
 # ── HITL State Machine ────────────────────────────────────────────────────────
@@ -422,10 +509,16 @@ async def list_tools():
     """Discover and return all tools from all connected MCP servers."""
     result: dict[str, object] = {}
     for label, url in [
-        ("jira",   JIRA_MCP_URL),
-        ("slack",  SLACK_MCP_URL),
-        ("github", GITHUB_MCP_URL),
-        ("sheets", SHEETS_MCP_URL),
+        ("jira",             JIRA_MCP_URL),
+        ("slack",            SLACK_MCP_URL),
+        ("github",           GITHUB_MCP_URL),
+        ("sheets",           SHEETS_MCP_URL),
+        ("notion",           NOTION_MCP_URL),
+        ("teams",            TEAMS_MCP_URL),
+        ("google_calendar",  GCAL_MCP_URL),
+        ("gmail",            GMAIL_MCP_URL),
+        ("discord",          DISCORD_MCP_URL),
+        ("workday",          WORKDAY_MCP_URL),
     ]:
         try:
             tools = await fetch_tools(url)
@@ -708,10 +801,16 @@ async def _workflow(command: str, user_id: str, role: str, tenant_id: str) -> As
     tool_to_server: dict[str, str] = {}
 
     for label, url in [
-        ("Jira",   JIRA_MCP_URL),
-        ("Slack",  SLACK_MCP_URL),
-        ("GitHub", GITHUB_MCP_URL),
-        ("Sheets", SHEETS_MCP_URL),
+        ("Jira",             JIRA_MCP_URL),
+        ("Slack",            SLACK_MCP_URL),
+        ("GitHub",           GITHUB_MCP_URL),
+        ("Sheets",           SHEETS_MCP_URL),
+        ("Notion",           NOTION_MCP_URL),
+        ("Teams",            TEAMS_MCP_URL),
+        ("Google Calendar",  GCAL_MCP_URL),
+        ("Gmail",            GMAIL_MCP_URL),
+        ("Discord",          DISCORD_MCP_URL),
+        ("Workday",          WORKDAY_MCP_URL),
     ]:
         yield sse("log", level="INFO", message=f"  Connecting to {label} MCP @ {url} …")
         try:
@@ -756,7 +855,8 @@ async def _workflow(command: str, user_id: str, role: str, tenant_id: str) -> As
     )
 
     system_prompt = (
-        "You are an orchestration engine that routes tasks across Jira, Slack, GitHub, and Google Sheets. "
+        "You are an orchestration engine that routes tasks across Jira, Slack, GitHub, Google Sheets, "
+        "Notion, Microsoft Teams, Google Calendar, Gmail, Discord, and Workday. "
         "Given a user command and a list of available MCP tools, produce a step-by-step execution plan "
         "as a JSON DAG. Steps execute in order; each step may depend on the output of a previous step. "
         "Output ONLY valid JSON — no markdown, no prose, no code fences."

@@ -66,6 +66,102 @@ services:
       retries: 5
 
   # ─────────────────────────────────────────────
+  # Mock MCP Server: Notion  (port 8085)
+  # ─────────────────────────────────────────────
+  notion-mock:
+    build: ./notion-mock
+    container_name: notion-mock
+    ports:
+      - "8085:8085"
+    environment:
+      - PORT=8085
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8085/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ─────────────────────────────────────────────
+  # Mock MCP Server: Microsoft Teams  (port 8086)
+  # ─────────────────────────────────────────────
+  teams-mock:
+    build: ./teams-mock
+    container_name: teams-mock
+    ports:
+      - "8086:8086"
+    environment:
+      - PORT=8086
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8086/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ─────────────────────────────────────────────
+  # Mock MCP Server: Google Calendar  (port 8087)
+  # ─────────────────────────────────────────────
+  google-calendar-mock:
+    build: ./google-calendar-mock
+    container_name: google-calendar-mock
+    ports:
+      - "8087:8087"
+    environment:
+      - PORT=8087
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8087/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ─────────────────────────────────────────────
+  # Mock MCP Server: Gmail  (port 8088)
+  # ─────────────────────────────────────────────
+  gmail-mock:
+    build: ./gmail-mock
+    container_name: gmail-mock
+    ports:
+      - "8088:8088"
+    environment:
+      - PORT=8088
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8088/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ─────────────────────────────────────────────
+  # Mock MCP Server: Discord  (port 8089)
+  # ─────────────────────────────────────────────
+  discord-mock:
+    build: ./discord-mock
+    container_name: discord-mock
+    ports:
+      - "8089:8089"
+    environment:
+      - PORT=8089
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8089/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ─────────────────────────────────────────────
+  # Mock MCP Server: Workday  (port 8090)
+  # ─────────────────────────────────────────────
+  workday-mock:
+    build: ./workday-mock
+    container_name: workday-mock
+    ports:
+      - "8090:8090"
+    environment:
+      - PORT=8090
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8090/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ─────────────────────────────────────────────
   # FastAPI Orchestrator Backend  (port 8000)
   # ─────────────────────────────────────────────
   backend:
@@ -78,6 +174,12 @@ services:
       - SLACK_MCP_URL=http://slack-mock:8082/sse
       - GITHUB_MCP_URL=http://github-mock:8083/sse
       - SHEETS_MCP_URL=http://sheets-mock:8084/sse
+      - NOTION_MCP_URL=http://notion-mock:8085/sse
+      - TEAMS_MCP_URL=http://teams-mock:8086/sse
+      - GCAL_MCP_URL=http://google-calendar-mock:8087/sse
+      - GMAIL_MCP_URL=http://gmail-mock:8088/sse
+      - DISCORD_MCP_URL=http://discord-mock:8089/sse
+      - WORKDAY_MCP_URL=http://workday-mock:8090/sse
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - JWT_SECRET=${JWT_SECRET}
       - HITL_DB_PATH=/data/hitl.db
@@ -91,6 +193,18 @@ services:
       github-mock:
         condition: service_healthy
       sheets-mock:
+        condition: service_healthy
+      notion-mock:
+        condition: service_healthy
+      teams-mock:
+        condition: service_healthy
+      google-calendar-mock:
+        condition: service_healthy
+      gmail-mock:
+        condition: service_healthy
+      discord-mock:
+        condition: service_healthy
+      workday-mock:
         condition: service_healthy
 
   # ─────────────────────────────────────────────
@@ -108,4 +222,3 @@ services:
 
 volumes:
   hitl_data:
-
