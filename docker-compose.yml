@@ -181,7 +181,7 @@ services:
       - DISCORD_MCP_URL=http://discord-mock:8089/sse
       - WORKDAY_MCP_URL=http://workday-mock:8090/sse
       - GEMINI_API_KEY=${GEMINI_API_KEY}
-      - JWT_SECRET=${JWT_SECRET}
+      - JWT_SECRET=${JWT_SECRET:-dev-secret-change-me-in-production}
       - HITL_DB_PATH=/data/hitl.db
     volumes:
       - hitl_data:/data

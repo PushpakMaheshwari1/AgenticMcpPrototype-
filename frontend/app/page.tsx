@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, RefObject } from "react";
+import { useEffect, useRef, useState } from "react";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type LogLevel = "INFO" | "SUCCESS" | "ERROR" | "DATA";
@@ -99,18 +99,13 @@ function DagFlowchart({
         </svg>
         <span>Awaiting command…</span>
         <span style={{ fontSize: 10, opacity: 0.5 }}>
-          The LLM-generated DAG will appear here
+          Your execution plan will appear here
         </span>
       </div>
     );
   }
 
-  const CARD_W = 260;
-  const CARD_H = 80;
-  const GAP = 56;
   const PAD = 20;
-  const totalH = dag.steps.length * CARD_H + (dag.steps.length - 1) * GAP + PAD * 2;
-  const SVG_W = CARD_W + PAD * 2;
 
   function statusColor(s: StepStatus) {
     if (s === "done")    return "var(--green)";
@@ -276,7 +271,7 @@ function Terminal({
 }: {
   logs: LogEntry[];
   isRunning: boolean;
-  endRef: RefObject<HTMLDivElement>;
+  endRef: React.RefObject<HTMLDivElement>;
 }) {
   return (
     <div
@@ -458,7 +453,7 @@ function ApprovalModal({
             <div style={{ fontSize: 10, color: "var(--text-dim)", letterSpacing: "0.1em" }}>EXACT PAYLOAD BEING SENT</div>
             <pre style={{
               fontSize: 10, color: "var(--blue)",
-              background: "#03080f",
+              background: "var(--bg)",
               border: "1px solid var(--border-lit)",
               borderRadius: 3, padding: "10px 14px",
               overflow: "auto", maxHeight: 140,
@@ -473,7 +468,7 @@ function ApprovalModal({
               <div style={{ fontSize: 10, color: "var(--text-dim)", letterSpacing: "0.1em" }}>CONTEXT FROM PRIOR STEPS</div>
               <pre style={{
                 fontSize: 10, color: "var(--green)",
-                background: "#03080f",
+                background: "var(--bg)",
                 border: "1px solid var(--border-lit)",
                 borderRadius: 3, padding: "10px 14px",
                 overflow: "auto", maxHeight: 120,
@@ -615,7 +610,7 @@ export default function Home() {
   const [isDeciding, setIsDeciding] = useState(false);
   const [healedStepIds, setHealedStepIds] = useState<Set<string>>(new Set());
   const [isHealing, setIsHealing] = useState(false);
-  const logsEndRef = useRef<HTMLDivElement>(null);
+  const logsEndRef = useRef<HTMLDivElement>(null!);
   const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
   // Auth state
@@ -631,6 +626,13 @@ export default function Home() {
   const [signupTenant, setSignupTenant] = useState("");
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
+  const [showPresets, setShowPresets] = useState(false);
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
+
+  // Apply theme to document
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
 
   // Auto-scroll terminal
   useEffect(() => {
@@ -705,8 +707,13 @@ export default function Home() {
         setCurrentUser(meData);
         setShowAuthModal(false);
       }
-    } catch (err: any) {
-      setAuthError(err.message);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("Failed to fetch") || msg.includes("NetworkError")) {
+        setAuthError("Cannot reach server — is the backend running?");
+      } else {
+        setAuthError(msg);
+      }
     } finally {
       setAuthLoading(false);
     }
@@ -739,9 +746,6 @@ export default function Home() {
     setHealedStepIds(new Set());
     setIsHealing(false);
 
-    const apiUrl =
-      process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
-
     try {
       const res = await fetch(`${apiUrl}/execute`, {
         method: "POST",
@@ -753,7 +757,14 @@ export default function Home() {
       });
 
       if (!res.ok) {
-        addLog("ERROR", `HTTP ${res.status} — ${res.statusText}`);
+        if (res.status === 401 || res.status === 403) {
+          addLog("ERROR", "Session expired — please login again");
+          setToken("");
+          setCurrentUser(null);
+          setShowAuthModal(true);
+        } else {
+          addLog("ERROR", `HTTP ${res.status} — ${res.statusText}`);
+        }
         return;
       }
 
@@ -788,6 +799,12 @@ export default function Home() {
                   break;
                 case "step_complete":
                   setStepStatuses((p) => ({ ...p, [evt.step_id]: "done" }));
+                  break;
+                case "rbac_filter":
+                  addLog("INFO", `RBAC: role '${evt.role}' — ${evt.visible_count}/${evt.total_count} tools visible`);
+                  break;
+                case "rbac_block":
+                  addLog("ERROR", `RBAC BLOCKED: role '${evt.role}' cannot use '${evt.tool}'`);
                   break;
                 case "pending_approval":
                   setHitlRequest(evt as HitlRequest);
@@ -857,10 +874,12 @@ export default function Home() {
         }
       }
     } catch (e) {
-      addLog(
-        "ERROR",
-        `Connection failed: ${e instanceof Error ? e.message : String(e)}`
-      );
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes("Failed to fetch") || msg.includes("NetworkError")) {
+        addLog("ERROR", "Cannot reach backend — is the server running on " + apiUrl + "?");
+      } else {
+        addLog("ERROR", `Connection failed: ${msg}`);
+      }
     } finally {
       setIsRunning(false);
       setHitlRequest(null);
@@ -895,9 +914,9 @@ export default function Home() {
         minHeight: "100vh",
         display: "flex",
         flexDirection: "column",
-        padding: 16,
-        gap: 14,
-        maxWidth: 1400,
+        padding: "20px 24px",
+        gap: 16,
+        maxWidth: 1440,
         margin: "0 auto",
       }}
     >
@@ -915,59 +934,60 @@ export default function Home() {
           style={{
             position: "fixed",
             inset: 0,
-            background: "rgba(4,9,16,0.92)",
+            background: theme === "dark" ? "rgba(4,9,16,0.92)" : "rgba(241,245,249,0.92)",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
             zIndex: 2000,
-            backdropFilter: "blur(8px)",
+            backdropFilter: "blur(12px)",
             animation: "fade-up 0.3s ease-out",
           }}
         >
           <div
             style={{
-              background: "linear-gradient(145deg, #0d1f35 0%, #0b1623 60%, #060c14 100%)",
+              background: "var(--bg-surface)",
               border: "1px solid var(--border-lit)",
-              borderRadius: 6,
-              width: "min(440px, 92vw)",
+              borderRadius: 10,
+              width: "min(420px, 92vw)",
               overflow: "hidden",
-              boxShadow: "0 0 60px rgba(0,255,163,0.08), 0 0 120px rgba(84,160,255,0.06), inset 0 1px 0 rgba(255,255,255,0.04)",
+              boxShadow: "var(--shadow-lg)",
               animation: "fade-up 0.3s ease-out",
             }}
           >
-            {/* Glowing top border */}
+            {/* Top accent line */}
             <div style={{
-              height: 2,
-              background: "linear-gradient(90deg, transparent, var(--green) 40%, var(--blue) 60%, transparent)",
-              opacity: 0.7,
+              height: 3,
+              background: "linear-gradient(90deg, var(--green), var(--blue))",
+              opacity: 0.8,
             }} />
 
             {/* Header */}
             <div style={{
-              padding: "20px 24px 0",
+              padding: "24px 28px 0",
               display: "flex",
               flexDirection: "column",
               gap: 4,
             }}>
-              <div style={{ fontSize: 9, letterSpacing: "0.35em", color: "var(--green)", marginBottom: 2 }}>
-                BUG ROUTER · SECURE ACCESS
+              <div style={{ fontSize: 10, letterSpacing: "0.25em", color: "var(--text-dim)", marginBottom: 2, fontFamily: "var(--font-mono)" }}>
+                BUG ROUTER
               </div>
-              <div style={{ display: "flex", gap: 0, marginBottom: 20 }}>
+              <div style={{ display: "flex", gap: 0, marginBottom: 24, background: "var(--bg-elevated)", borderRadius: "var(--radius)", padding: 3 }}>
                 <button
                   onClick={() => { setAuthMode("login"); setAuthError(""); }}
                   style={{
                     flex: 1,
-                    padding: "10px 0",
-                    background: authMode === "login" ? "rgba(0,255,163,0.08)" : "transparent",
+                    padding: "8px 0",
+                    background: authMode === "login" ? "var(--bg-surface)" : "transparent",
                     border: "none",
-                    borderBottom: authMode === "login" ? "2px solid var(--green)" : "2px solid var(--border)",
-                    color: authMode === "login" ? "var(--green)" : "var(--text-dim)",
+                    borderRadius: 4,
+                    color: authMode === "login" ? "var(--text-bright)" : "var(--text-dim)",
                     fontFamily: "var(--font-mono)",
                     fontSize: 11,
-                    fontWeight: 700,
-                    letterSpacing: "0.15em",
+                    fontWeight: 600,
+                    letterSpacing: "0.1em",
                     cursor: "pointer",
                     transition: "all 0.2s",
+                    boxShadow: authMode === "login" ? "var(--shadow-sm)" : "none",
                   }}
                 >
                   LOGIN
@@ -976,17 +996,18 @@ export default function Home() {
                   onClick={() => { setAuthMode("signup"); setAuthError(""); }}
                   style={{
                     flex: 1,
-                    padding: "10px 0",
-                    background: authMode === "signup" ? "rgba(84,160,255,0.08)" : "transparent",
+                    padding: "8px 0",
+                    background: authMode === "signup" ? "var(--bg-surface)" : "transparent",
                     border: "none",
-                    borderBottom: authMode === "signup" ? "2px solid var(--blue)" : "2px solid var(--border)",
-                    color: authMode === "signup" ? "var(--blue)" : "var(--text-dim)",
+                    borderRadius: 4,
+                    color: authMode === "signup" ? "var(--text-bright)" : "var(--text-dim)",
                     fontFamily: "var(--font-mono)",
                     fontSize: 11,
-                    fontWeight: 700,
-                    letterSpacing: "0.15em",
+                    fontWeight: 600,
+                    letterSpacing: "0.1em",
                     cursor: "pointer",
                     transition: "all 0.2s",
+                    boxShadow: authMode === "signup" ? "var(--shadow-sm)" : "none",
                   }}
                 >
                   SIGN UP
@@ -995,11 +1016,11 @@ export default function Home() {
             </div>
 
             {/* Form */}
-            <form onSubmit={handleAuth} style={{ padding: "0 24px 24px", display: "flex", flexDirection: "column", gap: 10 }}>
+            <form onSubmit={handleAuth} style={{ padding: "0 28px 28px", display: "flex", flexDirection: "column", gap: 12 }}>
               {authMode === "signup" && (
                 <>
                   <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <label style={{ fontSize: 9, letterSpacing: "0.15em", color: "var(--text-dim)" }}>FULL NAME</label>
+                    <label style={{ fontSize: 10, letterSpacing: "0.08em", color: "var(--text-dim)", fontWeight: 500 }}>FULL NAME</label>
                     <input
                       type="text"
                       placeholder="Jane Doe"
@@ -1010,7 +1031,7 @@ export default function Home() {
                       style={{
                         width: "100%",
                         padding: "10px 14px",
-                        background: "rgba(255,255,255,0.03)",
+                        background: "var(--bg-elevated)",
                         border: "1px solid var(--border-lit)",
                         borderRadius: 3,
                         color: "var(--text-bright)",
@@ -1022,7 +1043,7 @@ export default function Home() {
                     />
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <label style={{ fontSize: 9, letterSpacing: "0.15em", color: "var(--text-dim)" }}>TENANT / COMPANY ID</label>
+                    <label style={{ fontSize: 10, letterSpacing: "0.08em", color: "var(--text-dim)", fontWeight: 500 }}>TENANT / COMPANY ID</label>
                     <input
                       type="text"
                       placeholder="acme-corp"
@@ -1032,7 +1053,7 @@ export default function Home() {
                       style={{
                         width: "100%",
                         padding: "10px 14px",
-                        background: "rgba(255,255,255,0.03)",
+                        background: "var(--bg-elevated)",
                         border: "1px solid var(--border-lit)",
                         borderRadius: 3,
                         color: "var(--text-bright)",
@@ -1045,7 +1066,7 @@ export default function Home() {
                 </>
               )}
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <label style={{ fontSize: 9, letterSpacing: "0.15em", color: "var(--text-dim)" }}>EMAIL</label>
+                <label style={{ fontSize: 10, letterSpacing: "0.08em", color: "var(--text-dim)", fontWeight: 500 }}>EMAIL</label>
                 <input
                   type="email"
                   placeholder="you@company.com"
@@ -1067,7 +1088,7 @@ export default function Home() {
                 />
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <label style={{ fontSize: 9, letterSpacing: "0.15em", color: "var(--text-dim)" }}>PASSWORD</label>
+                <label style={{ fontSize: 10, letterSpacing: "0.08em", color: "var(--text-dim)", fontWeight: 500 }}>PASSWORD</label>
                 <input
                   type="password"
                   placeholder="••••••••"
@@ -1124,27 +1145,24 @@ export default function Home() {
                 type="submit"
                 disabled={authLoading}
                 style={{
-                  marginTop: 4,
+                  marginTop: 6,
                   width: "100%",
                   padding: "12px 0",
                   background: authLoading
-                    ? "transparent"
+                    ? "var(--bg-elevated)"
                     : authMode === "login"
-                      ? "linear-gradient(90deg, var(--green-dim), var(--green))"
-                      : "linear-gradient(90deg, #3a7bd5, var(--blue))",
-                  color: authLoading ? "var(--text-dim)" : "var(--bg)",
-                  border: authLoading
-                    ? "1px solid var(--border)"
-                    : authMode === "login"
-                      ? "1px solid var(--green)"
-                      : "1px solid var(--blue)",
-                  borderRadius: 3,
+                      ? "var(--green)"
+                      : "var(--blue)",
+                  color: authLoading ? "var(--text-dim)" : "#fff",
+                  border: "none",
+                  borderRadius: "var(--radius)",
                   fontFamily: "var(--font-mono)",
                   fontSize: 12,
-                  fontWeight: 700,
-                  letterSpacing: "0.15em",
+                  fontWeight: 600,
+                  letterSpacing: "0.1em",
                   cursor: authLoading ? "not-allowed" : "pointer",
                   transition: "all 0.2s",
+                  boxShadow: authLoading ? "none" : "var(--shadow-sm)",
                 }}
               >
                 {authLoading ? (
@@ -1159,7 +1177,7 @@ export default function Home() {
                     }} />
                     AUTHENTICATING…
                   </span>
-                ) : authMode === "login" ? "LOGIN →" : "CREATE ACCOUNT →"}
+                ) : authMode === "login" ? "LOGIN" : "CREATE ACCOUNT"}
               </button>
 
               {/* Quick demo hints */}
@@ -1178,44 +1196,141 @@ export default function Home() {
       <header
         style={{
           display: "flex",
-          alignItems: "flex-end",
-          justifyContent: "space-between",
+          flexDirection: "column",
+          gap: 12,
           paddingBottom: 12,
           borderBottom: "1px solid var(--border)",
         }}
       >
-        <div>
-          <div
-            style={{
-              fontSize: 9,
-              letterSpacing: "0.35em",
-              color: "var(--green)",
-              marginBottom: 4,
-            }}
-          >
-            MCP GATEWAY · PROOF OF CONCEPT
+        {/* Top row: title + user info */}
+        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
+          <div>
+            <div
+              style={{
+                fontSize: 10,
+                letterSpacing: "0.2em",
+                color: "var(--text-dim)",
+                marginBottom: 4,
+                fontFamily: "var(--font-mono)",
+                fontWeight: 500,
+              }}
+            >
+              MCP GATEWAY
+            </div>
+            <h1
+              style={{
+                fontFamily: "var(--font-display)",
+                fontSize: 24,
+                fontWeight: 700,
+                color: "var(--text-bright)",
+                letterSpacing: "-0.01em",
+                lineHeight: 1,
+              }}
+            >
+              Bug Router
+            </h1>
+            <div
+              style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 6 }}
+            >
+              10-server orchestration gateway
+            </div>
           </div>
-          <h1
-            style={{
-              fontFamily: "var(--font-display)",
-              fontSize: 26,
-              fontWeight: 800,
-              color: "var(--text-bright)",
-              letterSpacing: "0.05em",
-              lineHeight: 1,
-            }}
-          >
-            AUTOMATED BUG ROUTER
-          </h1>
-          <div
-            style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 4 }}
-          >
-            10-Server Gateway · Jira · Slack · GitHub · Sheets · Notion · Teams · Calendar · Gmail · Discord · Workday
-          </div>
+
+          {/* User info */}
+          {currentUser && (
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              {/* Avatar + name + role */}
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <div style={{
+                  width: 28, height: 28, borderRadius: "50%",
+                  background: `color-mix(in srgb, ${
+                    currentUser.role === "admin" ? "var(--green)" :
+                    currentUser.role === "senior" ? "var(--amber)" :
+                    currentUser.role === "engineer" ? "var(--blue)" : "var(--text-dim)"
+                  } 15%, transparent)`,
+                  border: `1px solid ${
+                    currentUser.role === "admin" ? "var(--green)" :
+                    currentUser.role === "senior" ? "var(--amber)" :
+                    currentUser.role === "engineer" ? "var(--blue)" : "var(--border-lit)"
+                  }50`,
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                  fontSize: 11, fontWeight: 700,
+                  color: currentUser.role === "admin" ? "var(--green)" :
+                         currentUser.role === "senior" ? "var(--amber)" :
+                         currentUser.role === "engineer" ? "var(--blue)" : "var(--text-dim)",
+                }}>
+                  {(currentUser.name || currentUser.email).charAt(0).toUpperCase()}
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+                  <span style={{ fontSize: 11, color: "var(--text-bright)", fontFamily: "var(--font-mono)", lineHeight: 1 }}>
+                    {currentUser.name || currentUser.email}
+                  </span>
+                  <span style={{ fontSize: 9, color: "var(--text-dim)", lineHeight: 1 }}>
+                    {currentUser.role.toUpperCase()} · {currentUser.tenant_id}
+                  </span>
+                </div>
+              </div>
+
+              {/* Actions */}
+              <button
+                onClick={() => setTheme((t) => t === "dark" ? "light" : "dark")}
+                title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+                style={{
+                  fontSize: 14,
+                  background: "var(--bg-elevated)",
+                  border: "1px solid var(--border)",
+                  color: "var(--text)",
+                  width: 32, height: 32,
+                  borderRadius: "50%",
+                  cursor: "pointer",
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                  transition: "all 0.2s",
+                }}
+              >
+                {theme === "dark" ? "\u2600" : "\u263E"}
+              </button>
+              {currentUser.role === "admin" && (
+                <a
+                  href="/admin"
+                  style={{
+                    fontSize: 9,
+                    color: "var(--green)",
+                    background: "rgba(0,255,163,0.07)",
+                    border: "1px solid var(--green)",
+                    padding: "4px 12px",
+                    borderRadius: 2,
+                    letterSpacing: "0.1em",
+                    textDecoration: "none",
+                    transition: "all 0.15s",
+                    fontFamily: "var(--font-mono)",
+                  }}
+                >
+                  ADMIN
+                </a>
+              )}
+              <button
+                onClick={handleLogout}
+                style={{
+                  fontSize: 9,
+                  color: "var(--text-dim)",
+                  background: "none",
+                  border: "1px solid var(--border)",
+                  padding: "4px 12px",
+                  cursor: "pointer",
+                  borderRadius: 2,
+                  letterSpacing: "0.1em",
+                  transition: "all 0.15s",
+                  fontFamily: "var(--font-mono)",
+                }}
+              >
+                LOGOUT
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Service status pills */}
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", maxWidth: 680 }}>
+        {/* Bottom row: Service status pills */}
+        <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
           {[
             { label: "JIRA",     port: "8081", color: "var(--blue)" },
             { label: "SLACK",    port: "8082", color: "var(--green)" },
@@ -1232,100 +1347,32 @@ export default function Home() {
             <div
               key={s.label}
               style={{
-                fontSize: 9,
+                fontSize: 8,
                 letterSpacing: "0.1em",
                 color: s.color,
-                border: `1px solid ${s.color}`,
-                padding: "3px 10px",
+                border: `1px solid ${s.color}40`,
+                background: `color-mix(in srgb, ${s.color} 5%, transparent)`,
+                padding: "3px 8px",
                 borderRadius: 2,
                 display: "flex",
                 alignItems: "center",
-                gap: 6,
+                gap: 5,
               }}
             >
               <span
                 style={{
-                  width: 5,
-                  height: 5,
+                  width: 4,
+                  height: 4,
                   borderRadius: "50%",
                   background: s.color,
                   display: "inline-block",
-                  animation: "pulse-amber 2s ease-in-out infinite",
+                  boxShadow: `0 0 6px ${s.color}`,
                 }}
               />
-              {s.label} :{s.port}
+              {s.label}
             </div>
           ))}
         </div>
-
-        {/* User info + role badge */}
-        {currentUser && (
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
-            <span style={{ fontSize: 9, color: "var(--text-dim)" }}>AUTHENTICATED ·</span>
-            <span style={{ fontSize: 10, color: "var(--text)", fontFamily: "var(--font-mono)" }}>
-              {currentUser.name || currentUser.email}
-            </span>
-            {/* Role badge */}
-            {(() => {
-              const roleColors: Record<string, { bg: string; border: string; text: string }> = {
-                intern:   { bg: "rgba(74,112,144,0.12)",  border: "var(--border-lit)",   text: "var(--text-dim)" },
-                engineer: { bg: "rgba(84,160,255,0.12)",  border: "var(--blue)",          text: "var(--blue)" },
-                senior:   { bg: "rgba(255,163,64,0.12)",  border: "var(--amber)",         text: "var(--amber)" },
-                admin:    { bg: "rgba(0,255,163,0.12)",   border: "var(--green)",         text: "var(--green)" },
-              };
-              const rc = roleColors[currentUser.role] ?? roleColors.intern;
-              return (
-                <span style={{
-                  fontSize: 9,
-                  letterSpacing: "0.15em",
-                  fontWeight: 700,
-                  color: rc.text,
-                  background: rc.bg,
-                  border: `1px solid ${rc.border}`,
-                  padding: "2px 8px",
-                  borderRadius: 2,
-                }}>
-                  {currentUser.role.toUpperCase()}
-                </span>
-              );
-            })()}
-            <span style={{ fontSize: 9, color: "var(--text-dim)" }}>· {currentUser.tenant_id}</span>
-            <button
-              onClick={handleLogout}
-              style={{
-                fontSize: 8,
-                color: "var(--text-dim)",
-                background: "none",
-                border: "1px solid var(--border)",
-                padding: "2px 8px",
-                cursor: "pointer",
-                borderRadius: 2,
-                letterSpacing: "0.1em",
-                transition: "all 0.15s",
-              }}
-            >
-              LOGOUT
-            </button>
-            {currentUser?.role === "admin" && (
-              <a
-                href="/admin"
-                style={{
-                  fontSize: 8,
-                  color: "var(--green)",
-                  background: "rgba(0,255,163,0.07)",
-                  border: "1px solid var(--green)",
-                  padding: "2px 8px",
-                  borderRadius: 2,
-                  letterSpacing: "0.1em",
-                  textDecoration: "none",
-                  transition: "all 0.15s",
-                }}
-              >
-                ⚙ ADMIN CONSOLE
-              </a>
-            )}
-          </div>
-        )}
       </header>
 
       {/* ── Command Input ──────────────────────────────────────────────────── */}
@@ -1348,8 +1395,8 @@ export default function Home() {
               marginBottom: 10,
             }}
           >
-            <span style={{ color: "var(--green)", fontSize: 14, flexShrink: 0 }}>
-              ›_
+            <span style={{ color: "var(--green)", fontSize: 13, flexShrink: 0, fontFamily: "var(--font-mono)" }}>
+              $
             </span>
             <input
               style={{
@@ -1373,83 +1420,141 @@ export default function Home() {
             </span>
           </div>
 
-          {/* Preset commands grouped by server combo */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
-            {PRESET_GROUPS.map((group) => (
-              <div key={group.label} style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
-                <span
-                  style={{
-                    fontSize: 9,
-                    letterSpacing: "0.1em",
-                    color: group.color,
-                    border: `1px solid ${group.color}`,
-                    padding: "3px 8px",
-                    borderRadius: 2,
-                    flexShrink: 0,
-                    marginTop: 1,
-                    whiteSpace: "nowrap",
-                    fontFamily: "var(--font-mono)",
-                  }}
-                >
-                  {group.label}
-                </span>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-                  {group.presets.map((p, i) => (
-                    <button
-                      key={i}
-                      onClick={() => setCommand(p)}
-                      disabled={isRunning}
+          {/* Preset commands toggle */}
+          <div style={{ marginBottom: 12 }}>
+            <button
+              onClick={() => setShowPresets((p) => !p)}
+              style={{
+                fontSize: 9,
+                letterSpacing: "0.12em",
+                color: "var(--text-dim)",
+                background: "transparent",
+                border: "1px solid var(--border)",
+                padding: "5px 12px",
+                borderRadius: 2,
+                cursor: "pointer",
+                fontFamily: "var(--font-mono)",
+                transition: "all 0.15s",
+                marginBottom: showPresets ? 10 : 0,
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+              }}
+            >
+              <span style={{ transform: showPresets ? "rotate(90deg)" : "rotate(0deg)", transition: "transform 0.15s", display: "inline-block" }}>
+                ▸
+              </span>
+              PRESET COMMANDS ({PRESETS.length})
+            </button>
+
+            {showPresets && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, animation: "fade-up 0.2s ease-out" }}>
+                {PRESET_GROUPS.map((group) => (
+                  <div key={group.label} style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+                    <span
                       style={{
-                        fontSize: 10,
-                        color: command === p ? group.color : "var(--text-dim)",
-                        border: `1px solid ${command === p ? group.color : "var(--border)"}`,
-                        background: command === p ? `color-mix(in srgb, ${group.color} 10%, transparent)` : "transparent",
-                        padding: "3px 10px",
+                        fontSize: 9,
+                        letterSpacing: "0.1em",
+                        color: group.color,
+                        border: `1px solid ${group.color}`,
+                        padding: "3px 8px",
                         borderRadius: 2,
-                        cursor: isRunning ? "not-allowed" : "pointer",
-                        fontFamily: "var(--font-mono)",
-                        transition: "all 0.15s",
-                        textAlign: "left",
-                        maxWidth: 380,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
+                        flexShrink: 0,
+                        marginTop: 1,
                         whiteSpace: "nowrap",
+                        fontFamily: "var(--font-mono)",
                       }}
-                      title={p}
                     >
-                      {p.length > 52 ? p.slice(0, 52) + "…" : p}
-                    </button>
-                  ))}
-                </div>
+                      {group.label}
+                    </span>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                      {group.presets.map((p, i) => (
+                        <button
+                          key={i}
+                          onClick={() => { setCommand(p); setShowPresets(false); }}
+                          disabled={isRunning}
+                          style={{
+                            fontSize: 10,
+                            color: command === p ? group.color : "var(--text-dim)",
+                            border: `1px solid ${command === p ? group.color : "var(--border)"}`,
+                            background: command === p ? `color-mix(in srgb, ${group.color} 10%, transparent)` : "transparent",
+                            padding: "3px 10px",
+                            borderRadius: 2,
+                            cursor: isRunning ? "not-allowed" : "pointer",
+                            fontFamily: "var(--font-mono)",
+                            transition: "all 0.15s",
+                            textAlign: "left",
+                            maxWidth: 380,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                          title={p}
+                        >
+                          {p.length > 52 ? p.slice(0, 52) + "…" : p}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
           </div>
 
-          <button
-            onClick={handleExecute}
-            disabled={isRunning || !command.trim()}
-            style={{
-              background: isRunning ? "transparent" : "var(--green)",
-              color: isRunning ? "var(--amber)" : "var(--bg)",
-              border: `1px solid ${isRunning ? "var(--amber)" : "var(--green)"}`,
-              padding: "8px 28px",
-              fontFamily: "var(--font-mono)",
-              fontSize: 12,
-              fontWeight: 700,
-              letterSpacing: "0.15em",
-              cursor: isRunning ? "not-allowed" : "pointer",
-              borderRadius: 2,
-              transition: "all 0.15s",
-              animation: isRunning ? "pulse-amber 1.4s ease-in-out infinite" : undefined,
-            }}
-          >
-            {isRunning ? "⠋ EXECUTING…" : "EXECUTE →"}
-          </button>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <button
+              onClick={handleExecute}
+              disabled={isRunning || !command.trim()}
+              style={{
+                background: isRunning ? "transparent" : "var(--green)",
+                color: isRunning ? "var(--amber)" : "var(--bg)",
+                border: `1px solid ${isRunning ? "var(--amber)" : "var(--green)"}`,
+                padding: "10px 32px",
+                fontFamily: "var(--font-mono)",
+                fontSize: 12,
+                fontWeight: 700,
+                letterSpacing: "0.12em",
+                cursor: isRunning || !command.trim() ? "not-allowed" : "pointer",
+                borderRadius: "var(--radius)",
+                transition: "all 0.15s",
+                animation: isRunning ? "pulse-amber 1.4s ease-in-out infinite" : undefined,
+                opacity: !command.trim() && !isRunning ? 0.5 : 1,
+              }}
+            >
+              {isRunning ? "EXECUTING…" : "EXECUTE"}
+            </button>
+            {isDone && !isRunning && (
+              <button
+                onClick={() => {
+                  setLogs([]);
+                  setDag(null);
+                  setStepStatuses({});
+                  setIsDone(false);
+                  setHealedStepIds(new Set());
+                }}
+                style={{
+                  background: "transparent",
+                  color: "var(--text-dim)",
+                  border: "1px solid var(--border)",
+                  padding: "10px 20px",
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 11,
+                  letterSpacing: "0.1em",
+                  cursor: "pointer",
+                  borderRadius: "var(--radius)",
+                  transition: "all 0.15s",
+                }}
+              >
+                CLEAR
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
       {/* ── Main Content: DAG + Terminal ───────────────────────────────────── */}
       <div
+        className="grid-two-col"
         style={{
           flex: 1,
           display: "grid",
@@ -1491,10 +1596,10 @@ export default function Home() {
             display: "flex",
             flexDirection: "column",
             overflow: "hidden",
-            background: "#03080f",
+            background: "var(--terminal-bg)",
           }}
         >
-          <div className="panel-header" style={{ background: "#050d18" }}>
+          <div className="panel-header" style={{ background: "var(--terminal-bg)" }}>
             <div className={`dot ${logDotClass}`} />
             LIVE EXECUTION LOGS
             {isDone && (
@@ -1518,16 +1623,19 @@ export default function Home() {
       <footer
         style={{
           borderTop: "1px solid var(--border)",
-          paddingTop: 10,
+          paddingTop: 12,
           display: "flex",
           justifyContent: "space-between",
-          fontSize: 9,
+          flexWrap: "wrap",
+          gap: 8,
+          fontSize: 10,
           color: "var(--text-dim)",
-          letterSpacing: "0.1em",
+          letterSpacing: "0.05em",
+          fontFamily: "var(--font-mono)",
         }}
       >
-        <span>AGENTIC MCP GATEWAY v0.5 · 10-SERVER ORCHESTRATION PoC</span>
-        <span>JIRA · SLACK · GITHUB · SHEETS · NOTION · TEAMS · GCAL · GMAIL · DISCORD · WORKDAY · GEMINI FLASH</span>
+        <span>Agentic MCP Gateway v0.5</span>
+        <span style={{ opacity: 0.6 }}>10-server orchestration with RBAC + HITL + self-healing</span>
       </footer>
     </div>
   );

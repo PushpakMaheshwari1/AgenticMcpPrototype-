@@ -75,7 +75,11 @@ JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_HOURS = 24
 
 if not JWT_SECRET:
-    raise ValueError("JWT_SECRET environment variable is required but not set")
+    JWT_SECRET = "dev-secret-change-me-in-production"
+    log.warning(
+        "JWT_SECRET not set — using insecure dev default. "
+        "Set JWT_SECRET env var for production!"
+    )
 
 # ── Config ────────────────────────────────────────────────────────────────────
 JIRA_MCP_URL    = os.getenv("JIRA_MCP_URL",    "http://jira-mock:8081/sse")
@@ -89,7 +93,7 @@ GMAIL_MCP_URL   = os.getenv("GMAIL_MCP_URL",   "http://gmail-mock:8088/sse")
 DISCORD_MCP_URL = os.getenv("DISCORD_MCP_URL", "http://discord-mock:8089/sse")
 WORKDAY_MCP_URL = os.getenv("WORKDAY_MCP_URL", "http://workday-mock:8090/sse")
 GEMINI_API_KEY  = os.getenv("GEMINI_API_KEY",  "")
-HITL_DB_PATH    = os.getenv("HITL_DB_PATH",    "/data/hitl.db")
+HITL_DB_PATH    = os.getenv("HITL_DB_PATH",    os.path.join(os.path.dirname(__file__), "hitl.db"))
 HITL_TIMEOUT_S  = int(os.getenv("HITL_TIMEOUT_S", "300"))
 
 # ── Role Hierarchy & Tool Permissions ────────────────────────────────────────
@@ -184,12 +188,15 @@ ROLE_TOOL_MAP: dict[str, set[str]] = {
     "admin": set(),  # admin gets all tools - filled at runtime
 }
 
-def get_allowed_tools(role: str) -> set[str]:
+def get_allowed_tools(role: str, discovered_tools: set[str] | None = None) -> set[str]:
     """Get all tools allowed for a role (admin gets everything)."""
     if role == "admin":
         all_tools = set()
         for tools in ROLE_TOOL_MAP.values():
             all_tools.update(tools)
+        # Admin also gets any dynamically discovered tools from MCP servers
+        if discovered_tools:
+            all_tools.update(discovered_tools)
         return all_tools
     return ROLE_TOOL_MAP.get(role, set())
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 
+
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface AdminUser {
   id: string;
@@ -35,10 +36,10 @@ type TabId = "users" | "rbac" | "logins";
 const ROLES = ["intern", "engineer", "senior", "admin"] as const;
 
 const ROLE_STYLE: Record<string, { color: string; bg: string; border: string }> = {
-  intern:   { color: "#4a7090",  bg: "rgba(74,112,144,0.12)",  border: "rgba(74,112,144,0.4)"  },
+  intern:   { color: "var(--text-dim)",  bg: "rgba(74,112,144,0.12)",  border: "rgba(74,112,144,0.4)"  },
   engineer: { color: "#54a0ff",  bg: "rgba(84,160,255,0.12)",  border: "rgba(84,160,255,0.4)"  },
-  senior:   { color: "#ffa340",  bg: "rgba(255,163,64,0.12)",  border: "rgba(255,163,64,0.4)"  },
-  admin:    { color: "#00ffa3",  bg: "rgba(0,255,163,0.12)",   border: "rgba(0,255,163,0.4)"   },
+  senior:   { color: "var(--amber)",  bg: "rgba(255,163,64,0.12)",  border: "rgba(255,163,64,0.4)"  },
+  admin:    { color: "var(--green)",  bg: "rgba(0,255,163,0.12)",   border: "rgba(0,255,163,0.4)"   },
 };
 
 function RoleBadge({ role }: { role: string }) {
@@ -58,7 +59,7 @@ function RoleBadge({ role }: { role: string }) {
 function Ts({ ts }: { ts: string }) {
   const d = new Date(ts);
   return (
-    <span style={{ fontSize: 10, color: "#4a7090", fontFamily: "var(--font-mono)" }}>
+    <span style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
       {d.toLocaleDateString()} {d.toLocaleTimeString()}
     </span>
   );
@@ -79,7 +80,7 @@ function StatCard({ label, value, color }: { label: string; value: number | stri
       minWidth: 120,
       boxShadow: `0 0 20px ${color}10`,
     }}>
-      <span style={{ fontSize: 9, letterSpacing: "0.2em", color: "#4a7090" }}>{label}</span>
+      <span style={{ fontSize: 9, letterSpacing: "0.2em", color: "var(--text-dim)" }}>{label}</span>
       <span style={{ fontSize: 28, fontWeight: 800, color, fontFamily: "var(--font-display)", lineHeight: 1 }}>
         {value}
       </span>
@@ -105,6 +106,17 @@ export default function AdminPage() {
   const [loginLog, setLoginLog] = useState<LoginAuditEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>("users");
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
+
+  useEffect(() => {
+    // Read theme from document if already set by main page
+    const current = document.documentElement.getAttribute("data-theme");
+    if (current === "light" || current === "dark") setTheme(current);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
 
   // Role update state
   const [updatingRole, setUpdatingRole] = useState<string | null>(null); // user id being updated
@@ -151,8 +163,13 @@ export default function AdminPage() {
         setAdminName(me.name || me.email);
       }
       await fetchAll(data.access_token);
-    } catch (err: any) {
-      setLoginError(err.message);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("Failed to fetch") || msg.includes("NetworkError")) {
+        setLoginError("Cannot reach server — is the backend running?");
+      } else {
+        setLoginError(msg);
+      }
     } finally {
       setLoginLoading(false);
     }
@@ -177,8 +194,8 @@ export default function AdminPage() {
         prev.map((u) => (u.id === userId ? { ...u, role: newRole } : u))
       );
       setRoleMsg({ id: userId, msg: `Role updated to ${newRole}`, ok: true });
-    } catch (err: any) {
-      setRoleMsg({ id: userId, msg: err.message, ok: false });
+    } catch (err: unknown) {
+      setRoleMsg({ id: userId, msg: err instanceof Error ? err.message : String(err), ok: false });
     } finally {
       setUpdatingRole(null);
       setTimeout(() => setRoleMsg(null), 3000);
@@ -228,20 +245,20 @@ export default function AdminPage() {
           <div style={{ padding: "28px 28px 32px" }}>
             {/* Header */}
             <div style={{ marginBottom: 28 }}>
-              <div style={{ fontSize: 9, letterSpacing: "0.4em", color: "#00ffa3", marginBottom: 8 }}>
+              <div style={{ fontSize: 9, letterSpacing: "0.4em", color: "var(--green)", marginBottom: 8 }}>
                 BUG ROUTER · ADMIN CONSOLE
               </div>
-              <div style={{ fontSize: 22, fontWeight: 800, color: "#deeef8", fontFamily: "var(--font-display)", lineHeight: 1.1 }}>
+              <div style={{ fontSize: 22, fontWeight: 800, color: "var(--text-bright)", fontFamily: "var(--font-display)", lineHeight: 1.1 }}>
                 ADMIN ACCESS
               </div>
-              <div style={{ fontSize: 10, color: "#4a7090", marginTop: 6 }}>
-                Restricted to <span style={{ color: "#00ffa3" }}>admin</span> role only
+              <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 6 }}>
+                Restricted to <span style={{ color: "var(--green)" }}>admin</span> role only
               </div>
             </div>
 
             <form onSubmit={handleLogin} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                <label style={{ fontSize: 9, letterSpacing: "0.2em", color: "#4a7090" }}>EMAIL ADDRESS</label>
+                <label style={{ fontSize: 9, letterSpacing: "0.2em", color: "var(--text-dim)" }}>EMAIL ADDRESS</label>
                 <input
                   type="email"
                   value={adminEmail}
@@ -254,7 +271,7 @@ export default function AdminPage() {
                     background: "rgba(255,255,255,0.03)",
                     border: "1px solid var(--border-lit)",
                     borderRadius: 3,
-                    color: "#deeef8",
+                    color: "var(--text-bright)",
                     fontFamily: "var(--font-mono)",
                     fontSize: 12,
                     outline: "none",
@@ -263,7 +280,7 @@ export default function AdminPage() {
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                <label style={{ fontSize: 9, letterSpacing: "0.2em", color: "#4a7090" }}>PASSWORD</label>
+                <label style={{ fontSize: 9, letterSpacing: "0.2em", color: "var(--text-dim)" }}>PASSWORD</label>
                 <input
                   type="password"
                   value={adminPassword}
@@ -275,7 +292,7 @@ export default function AdminPage() {
                     background: "rgba(255,255,255,0.03)",
                     border: "1px solid var(--border-lit)",
                     borderRadius: 3,
-                    color: "#deeef8",
+                    color: "var(--text-bright)",
                     fontFamily: "var(--font-mono)",
                     fontSize: 12,
                     outline: "none",
@@ -289,7 +306,7 @@ export default function AdminPage() {
                   background: "rgba(255,69,88,0.08)",
                   border: "1px solid rgba(255,69,88,0.3)",
                   borderRadius: 3,
-                  color: "#ff4558",
+                  color: "var(--red)",
                   fontSize: 11,
                   display: "flex",
                   alignItems: "center",
@@ -331,8 +348,8 @@ export default function AdminPage() {
                 ) : "ENTER ADMIN CONSOLE →"}
               </button>
 
-              <div style={{ fontSize: 9, color: "#4a7090", textAlign: "center", lineHeight: 1.8 }}>
-                Demo: <span style={{ color: "#ffa340" }}>admin@test.com</span> / <code style={{ color: "#ffa340" }}>password</code>
+              <div style={{ fontSize: 9, color: "var(--text-dim)", textAlign: "center", lineHeight: 1.8 }}>
+                Demo: <span style={{ color: "var(--amber)" }}>admin@test.com</span> / <code style={{ color: "var(--amber)" }}>password</code>
               </div>
             </form>
           </div>
@@ -380,14 +397,14 @@ export default function AdminPage() {
         gap: 12,
       }}>
         <div>
-          <div style={{ fontSize: 9, letterSpacing: "0.4em", color: "#00ffa3", marginBottom: 4 }}>
+          <div style={{ fontSize: 9, letterSpacing: "0.4em", color: "var(--green)", marginBottom: 4 }}>
             BUG ROUTER · ADMIN CONSOLE
           </div>
           <h1 style={{
             fontFamily: "var(--font-display)",
             fontSize: 22,
             fontWeight: 800,
-            color: "#deeef8",
+            color: "var(--text-bright)",
             letterSpacing: "0.05em",
             lineHeight: 1,
           }}>
@@ -396,6 +413,43 @@ export default function AdminPage() {
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+          {/* Theme toggle */}
+          <button
+            onClick={() => setTheme((t) => t === "dark" ? "light" : "dark")}
+            title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            style={{
+              fontSize: 14,
+              background: "var(--bg-elevated)",
+              border: "1px solid var(--border)",
+              color: "var(--text)",
+              width: 32, height: 32,
+              borderRadius: "50%",
+              cursor: "pointer",
+              display: "flex", alignItems: "center", justifyContent: "center",
+              transition: "all 0.2s",
+            }}
+          >
+            {theme === "dark" ? "\u2600" : "\u263E"}
+          </button>
+          {/* Back to main */}
+          <a
+            href="/"
+            style={{
+              padding: "6px 14px",
+              background: "transparent",
+              border: "1px solid var(--border-lit)",
+              color: "var(--text)",
+              borderRadius: 2,
+              fontFamily: "var(--font-mono)",
+              fontSize: 9,
+              letterSpacing: "0.15em",
+              cursor: "pointer",
+              transition: "all 0.15s",
+              textDecoration: "none",
+            }}
+          >
+            ← BACK TO GATEWAY
+          </a>
           {/* Refresh */}
           <button
             onClick={() => fetchAll(token)}
@@ -423,12 +477,12 @@ export default function AdminPage() {
               background: "rgba(0,255,163,0.1)",
               border: "1px solid rgba(0,255,163,0.4)",
               display: "flex", alignItems: "center", justifyContent: "center",
-              fontSize: 11, color: "#00ffa3", fontWeight: 700,
+              fontSize: 11, color: "var(--green)", fontWeight: 700,
             }}>
               {adminName.charAt(0).toUpperCase() || "A"}
             </div>
             <div>
-              <div style={{ fontSize: 10, color: "#deeef8", fontFamily: "var(--font-mono)" }}>{adminName}</div>
+              <div style={{ fontSize: 10, color: "var(--text-bright)", fontFamily: "var(--font-mono)" }}>{adminName}</div>
               <RoleBadge role="admin" />
             </div>
           </div>
@@ -440,7 +494,7 @@ export default function AdminPage() {
               padding: "6px 14px",
               background: "rgba(255,69,88,0.06)",
               border: "1px solid rgba(255,69,88,0.3)",
-              color: "#ff4558",
+              color: "var(--red)",
               borderRadius: 2,
               fontFamily: "var(--font-mono)",
               fontSize: 9,
@@ -540,12 +594,12 @@ export default function AdminPage() {
               background: "#0d1f35",
             }}>
               {["NAME", "EMAIL", "ROLE", "TENANT", "JOINED", "CHANGE ROLE"].map((h) => (
-                <div key={h} style={{ fontSize: 9, letterSpacing: "0.2em", color: "#4a7090", fontWeight: 700 }}>{h}</div>
+                <div key={h} style={{ fontSize: 9, letterSpacing: "0.2em", color: "var(--text-dim)", fontWeight: 700 }}>{h}</div>
               ))}
             </div>
 
             {users.length === 0 && !loading && (
-              <div style={{ padding: "40px 20px", textAlign: "center", color: "#4a7090", fontSize: 11 }}>
+              <div style={{ padding: "40px 20px", textAlign: "center", color: "var(--text-dim)", fontSize: 11 }}>
                 No users found.
               </div>
             )}
@@ -566,14 +620,14 @@ export default function AdminPage() {
               >
                 {/* Name */}
                 <div>
-                  <div style={{ fontSize: 12, color: "#deeef8", fontWeight: 600 }}>{user.name || "—"}</div>
-                  <div style={{ fontSize: 9, color: "#4a7090", fontFamily: "var(--font-mono)", marginTop: 2 }}>
+                  <div style={{ fontSize: 12, color: "var(--text-bright)", fontWeight: 600 }}>{user.name || "—"}</div>
+                  <div style={{ fontSize: 9, color: "var(--text-dim)", fontFamily: "var(--font-mono)", marginTop: 2 }}>
                     {user.id}
                   </div>
                 </div>
 
                 {/* Email */}
-                <div style={{ fontSize: 11, color: "#b8d4e8", fontFamily: "var(--font-mono)" }}>
+                <div style={{ fontSize: 11, color: "var(--text)", fontFamily: "var(--font-mono)" }}>
                   {user.email}
                 </div>
 
@@ -583,7 +637,7 @@ export default function AdminPage() {
                 </div>
 
                 {/* Tenant */}
-                <div style={{ fontSize: 10, color: "#4a7090", fontFamily: "var(--font-mono)" }}>
+                <div style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
                   {user.tenant_id}
                 </div>
 
@@ -636,8 +690,8 @@ export default function AdminPage() {
                   }}>
                     {roleMsg.ok ? "✓" : "✗"} {roleMsg.msg}
                     {roleMsg.ok && (
-                      <span style={{ color: "#4a7090" }}>
-                        — user must <strong style={{ color: "#ffa340" }}>log out and log back in</strong> for role to take effect
+                      <span style={{ color: "var(--text-dim)" }}>
+                        — user must <strong style={{ color: "var(--amber)" }}>log out and log back in</strong> for role to take effect
                       </span>
                     )}
                   </div>
@@ -663,12 +717,12 @@ export default function AdminPage() {
               background: "#0d1f35",
             }}>
               {["ID", "USER ID", "ROLE", "TOOL", "ALLOWED", "TIMESTAMP"].map((h) => (
-                <div key={h} style={{ fontSize: 9, letterSpacing: "0.2em", color: "#4a7090", fontWeight: 700 }}>{h}</div>
+                <div key={h} style={{ fontSize: 9, letterSpacing: "0.2em", color: "var(--text-dim)", fontWeight: 700 }}>{h}</div>
               ))}
             </div>
 
             {rbacLog.length === 0 && !loading && (
-              <div style={{ padding: "40px 20px", textAlign: "center", color: "#4a7090", fontSize: 11 }}>
+              <div style={{ padding: "40px 20px", textAlign: "center", color: "var(--text-dim)", fontSize: 11 }}>
                 No RBAC events yet.
               </div>
             )}
@@ -689,8 +743,8 @@ export default function AdminPage() {
                     animation: "slide-in 0.15s ease-out",
                   }}
                 >
-                  <div style={{ fontSize: 10, color: "#4a7090" }}>#{entry.id}</div>
-                  <div style={{ fontSize: 9, color: "#b8d4e8", fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  <div style={{ fontSize: 10, color: "var(--text-dim)" }}>#{entry.id}</div>
+                  <div style={{ fontSize: 9, color: "var(--text)", fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {entry.user_id}
                   </div>
                   <RoleBadge role={entry.role} />
@@ -699,9 +753,9 @@ export default function AdminPage() {
                   </div>
                   <div>
                     {entry.allowed ? (
-                      <span style={{ fontSize: 10, color: "#00ffa3", fontWeight: 700 }}>✓ ALLOW</span>
+                      <span style={{ fontSize: 10, color: "var(--green)", fontWeight: 700 }}>✓ ALLOW</span>
                     ) : (
-                      <span style={{ fontSize: 10, color: "#ff4558", fontWeight: 700 }}>✗ BLOCK</span>
+                      <span style={{ fontSize: 10, color: "var(--red)", fontWeight: 700 }}>✗ BLOCK</span>
                     )}
                   </div>
                   <Ts ts={entry.ts} />
@@ -727,12 +781,12 @@ export default function AdminPage() {
               background: "#0d1f35",
             }}>
               {["ID", "EMAIL", "RESULT", "IP ADDRESS", "TIMESTAMP"].map((h) => (
-                <div key={h} style={{ fontSize: 9, letterSpacing: "0.2em", color: "#4a7090", fontWeight: 700 }}>{h}</div>
+                <div key={h} style={{ fontSize: 9, letterSpacing: "0.2em", color: "var(--text-dim)", fontWeight: 700 }}>{h}</div>
               ))}
             </div>
 
             {loginLog.length === 0 && !loading && (
-              <div style={{ padding: "40px 20px", textAlign: "center", color: "#4a7090", fontSize: 11 }}>
+              <div style={{ padding: "40px 20px", textAlign: "center", color: "var(--text-dim)", fontSize: 11 }}>
                 No login events yet.
               </div>
             )}
@@ -752,28 +806,28 @@ export default function AdminPage() {
                     alignItems: "center",
                   }}
                 >
-                  <div style={{ fontSize: 10, color: "#4a7090" }}>#{entry.id}</div>
-                  <div style={{ fontSize: 11, color: "#b8d4e8", fontFamily: "var(--font-mono)" }}>
+                  <div style={{ fontSize: 10, color: "var(--text-dim)" }}>#{entry.id}</div>
+                  <div style={{ fontSize: 11, color: "var(--text)", fontFamily: "var(--font-mono)" }}>
                     {entry.email}
                   </div>
                   <div>
                     {entry.success ? (
                       <span style={{
                         fontSize: 9, fontWeight: 700, letterSpacing: "0.1em",
-                        color: "#00ffa3", background: "rgba(0,255,163,0.1)",
+                        color: "var(--green)", background: "rgba(0,255,163,0.1)",
                         border: "1px solid rgba(0,255,163,0.3)",
                         padding: "2px 8px", borderRadius: 2,
                       }}>✓ SUCCESS</span>
                     ) : (
                       <span style={{
                         fontSize: 9, fontWeight: 700, letterSpacing: "0.1em",
-                        color: "#ff4558", background: "rgba(255,69,88,0.1)",
+                        color: "var(--red)", background: "rgba(255,69,88,0.1)",
                         border: "1px solid rgba(255,69,88,0.3)",
                         padding: "2px 8px", borderRadius: 2,
                       }}>✗ FAILED</span>
                     )}
                   </div>
-                  <div style={{ fontSize: 10, color: "#4a7090", fontFamily: "var(--font-mono)" }}>
+                  <div style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
                     {entry.ip ?? "—"}
                   </div>
                   <Ts ts={entry.ts} />
@@ -791,7 +845,7 @@ export default function AdminPage() {
         display: "flex",
         justifyContent: "space-between",
         fontSize: 9,
-        color: "#4a7090",
+        color: "var(--text-dim)",
         letterSpacing: "0.1em",
         position: "relative",
         zIndex: 1,

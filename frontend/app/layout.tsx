@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Bug Router · Agentic MCP Gateway PoC",
-  description: "2-tool MCP demo: Jira + Slack orchestrated by an LLM",
+  title: "Bug Router · Agentic MCP Gateway",
+  description: "10-Server MCP Gateway with RBAC, HITL Approval & Self-Healing DAG Orchestration",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
